@@ -23,3 +23,9 @@ target_include_directories(p3d_tests PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(p3d_tests PRIVATE doctest::doctest p3d_physics p3d_mesh project_warnings)
 
 add_test(NAME unit_tests COMMAND p3d_tests)
+
+# The tutorial pages: links, sidebar manifest, page shape. Skipped without Node.
+find_program(NODE_EXECUTABLE node)
+if(NODE_EXECUTABLE)
+    add_test(NAME docs COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_docs.mjs)
+endif()

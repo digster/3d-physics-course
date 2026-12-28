@@ -120,7 +120,9 @@ ctest --test-dir build --output-on-failure -j 4
 
 That runs the unit tests, then every scene of every chapter with no window. Each demo
 simulates at least five seconds and checks its own physics: the tower is still standing,
-no ball left the bin, the joints hold. The screenshots land in `build/selftest/`.
+no ball left the bin, the joints hold. The screenshots land in `build/selftest/`. If you
+have [Node](https://nodejs.org/), it also checks the docs for broken links and missing
+sections (`node tests/check_docs.mjs`).
 
 To try a single scene the same way:
 

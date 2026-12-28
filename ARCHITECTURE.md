@@ -348,5 +348,8 @@ directly. Conventions:
   broke. `chapters/CMakeLists.txt` registers each scene with CTest (label `demo`), with
   longer runs where trouble takes time to show. When you add a scene, give it a check
   that would fail if the lesson stopped being true.
+- **The docs are checked too**: `tests/check_docs.mjs` (plain Node, no packages) verifies
+  links and anchors, that `docs.js` parses, that every chapter is in the sidebar and has a
+  demo, and that every page follows the shape in `CLAUDE.md`, implementation code included.
 - **CI** (`.github/workflows/ci.yml`) runs the engine under sanitizers, everything on
   Linux/macOS/Windows, and uploads one screenshot per scene.

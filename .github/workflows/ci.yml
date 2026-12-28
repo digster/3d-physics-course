@@ -59,3 +59,11 @@ jobs:
           name: screenshots-${{ matrix.os }}
           path: build/selftest/*.bmp
           retention-days: 7
+
+  docs:
+    name: Docs
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: node tests/check_docs.mjs
