@@ -7,6 +7,7 @@
 #include <doctest/doctest.h>
 #include "physics/softbody.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 using namespace p3d;

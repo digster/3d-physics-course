@@ -23,6 +23,8 @@
 #include "scalar.hpp"
 #include "vec3.hpp"
 
+#include <cmath>
+
 namespace p3d {
 
 struct Vec4 {

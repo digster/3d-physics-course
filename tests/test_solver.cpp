@@ -12,6 +12,7 @@
 #include <cmath>
 #include <random>
 #include <utility>
+#include <vector>
 
 using namespace p3d;
 

@@ -15,6 +15,8 @@
 
 #include "../math/math.hpp"
 
+#include <cmath>
+
 namespace p3d {
 
 class OrbitCamera {

@@ -11,6 +11,7 @@
 // ===========================================================================
 #include <doctest/doctest.h>
 #include "common/math/scalar.hpp"
+#include <algorithm>
 #include <cmath>
 
 using p3d::Real;

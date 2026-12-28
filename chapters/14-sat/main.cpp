@@ -23,6 +23,7 @@
 #include "physics/sat.hpp"
 #include "physics/narrowphase.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>

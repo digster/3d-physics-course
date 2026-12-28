@@ -10,6 +10,7 @@
 #include "physics/forces.hpp"
 #include "physics/constraint.hpp"
 
+#include <cmath>
 #include <vector>
 
 using namespace p3d;
