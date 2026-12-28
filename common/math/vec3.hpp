@@ -35,9 +35,10 @@ struct Vec3 {
 
     // --- Element access ----------------------------------------------------
     // Occasionally it is convenient to treat a vector as an array (e.g. when
-    // indexing an axis 0/1/2). These give that without exposing raw memory.
-    constexpr Real&       operator[](int i)       { return (&x)[i]; }
-    constexpr const Real& operator[](int i) const { return (&x)[i]; }
+    // indexing an axis 0/1/2). Spelled out per member: the tempting (&x)[i] walks a
+    // pointer off the end of x, which C++ does not actually allow.
+    constexpr Real&       operator[](int i)       { return i == 0 ? x : (i == 1 ? y : z); }
+    constexpr const Real& operator[](int i) const { return i == 0 ? x : (i == 1 ? y : z); }
 };
 
 // --- Unary / arithmetic operators ------------------------------------------
@@ -118,6 +119,12 @@ inline Vec3 normalize(const Vec3& v) {
 // them. Squared variant provided for the same reason as lengthSq.
 inline Real           distance(const Vec3& a, const Vec3& b)   { return length(a - b); }
 inline constexpr Real distanceSq(const Vec3& a, const Vec3& b) { return lengthSq(a - b); }
+
+// Are all three components ordinary numbers? Once a NaN ("not a number", e.g. 0/0) gets
+// into a simulation it spreads to everything it touches, so tests look for it.
+inline bool isFinite(const Vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
 
 // --- Handy geometric helpers ----------------------------------------------
 // Component-wise min/max — the building blocks of axis-aligned bounding boxes

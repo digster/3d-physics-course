@@ -3,6 +3,7 @@
 // ===========================================================================
 #include "solver.hpp"
 
+#include <algorithm>   // std::max
 #include <cmath>
 
 namespace p3d {
@@ -20,16 +21,34 @@ static Real effectiveMass(Real invMassA, Real invMassB,
     const Real k = invMassA + invMassB +
                    dot(d, cross(invIA * rnA, rA)) +
                    dot(d, cross(invIB * rnB, rB));
-    return (k > kEpsilon) ? Real(1) / k : Real(0);
+    return (k > 0) ? Real(1) / k : Real(0);   // k == 0 only if neither body can move
+}
+
+// How fast the two bodies move relative to each other at the contact point (A minus
+// B). Same meaning as A.velocityAtPoint(p) - B.velocityAtPoint(p): centre velocity
+// plus spin (ω × r, with ω = I⁻¹ L), but using the inverse inertias we cached.
+static Vec3 relativeVelocity(const RigidBody& A, const RigidBody& B, const ContactConstraint& c) {
+    const Vec3 velA = A.linearVelocity + cross(c.invIA * A.angularMomentum, c.rA);
+    const Vec3 velB = B.linearVelocity + cross(c.invIB * B.angularMomentum, c.rB);
+    return velA - velB;
 }
 
 void prepareContacts(std::vector<ContactConstraint>& cs, std::vector<RigidBody>& bodies,
                      const SolverConfig& cfg, Real dt) {
+    // Contacts share bodies (a box on the floor has four of them), so compute each
+    // body's world inverse inertia the first time a contact asks for it.
+    std::vector<Mat3> invInertia(bodies.size());
+    std::vector<char> ready(bodies.size(), 0);
+    auto invInertiaOf = [&](int i) -> const Mat3& {
+        if (!ready[i]) { invInertia[i] = bodies[i].invInertiaWorld(); ready[i] = 1; }
+        return invInertia[i];
+    };
+
     for (ContactConstraint& c : cs) {
         RigidBody& A = bodies[c.a];
         RigidBody& B = bodies[c.b];
-        const Mat3 invIA = A.invInertiaWorld();
-        const Mat3 invIB = B.invInertiaWorld();
+        c.invIA = invInertiaOf(c.a);
+        c.invIB = invInertiaOf(c.b);
 
         c.rA = c.point - A.position;
         c.rB = c.point - B.position;
@@ -39,15 +58,16 @@ void prepareContacts(std::vector<ContactConstraint>& cs, std::vector<RigidBody>&
         c.t1 = normalize(cross(c.normal, ref));
         c.t2 = cross(c.normal, c.t1);
 
-        c.normalMass = effectiveMass(A.invMass, B.invMass, invIA, invIB, c.rA, c.rB, c.normal);
-        c.t1Mass     = effectiveMass(A.invMass, B.invMass, invIA, invIB, c.rA, c.rB, c.t1);
-        c.t2Mass     = effectiveMass(A.invMass, B.invMass, invIA, invIB, c.rA, c.rB, c.t2);
+        c.normalMass = effectiveMass(A.invMass, B.invMass, c.invIA, c.invIB, c.rA, c.rB, c.normal);
+        c.t1Mass     = effectiveMass(A.invMass, B.invMass, c.invIA, c.invIB, c.rA, c.rB, c.t1);
+        c.t2Mass     = effectiveMass(A.invMass, B.invMass, c.invIA, c.invIB, c.rA, c.rB, c.t2);
+
+        if (c.rollingFriction > 0) c.rollingMass = inverse(c.invIA + c.invIB);
 
         // Restitution: bounce back a fraction of the closing speed, but only if
         // the bodies are actually approaching fast enough — otherwise resting
         // contacts would jitter with tiny phantom bounces.
-        const Vec3 vrel = A.velocityAtPoint(c.point) - B.velocityAtPoint(c.point);
-        const Real vn = dot(vrel, c.normal);
+        const Real vn = dot(relativeVelocity(A, B, c), c.normal);
         Real restitutionBias = 0;
         if (vn < -cfg.restitutionThreshold) restitutionBias = -c.restitution * vn;
 
@@ -73,6 +93,8 @@ void warmStartContacts(std::vector<ContactConstraint>& cs, std::vector<RigidBody
                        c.t2 * c.tangent2Impulse;
         bodies[c.a].applyImpulse(P, c.point);
         bodies[c.b].applyImpulse(-P, c.point);
+        bodies[c.a].applyAngularImpulse(c.rollingImpulse);
+        bodies[c.b].applyAngularImpulse(-c.rollingImpulse);
     }
 }
 
@@ -83,8 +105,7 @@ void solveVelocities(std::vector<ContactConstraint>& cs, std::vector<RigidBody>&
 
         // --- Normal impulse: stop approaching, add the restitution bounce -----
         {
-            const Vec3 vrel = A.velocityAtPoint(c.point) - B.velocityAtPoint(c.point);
-            const Real vn = dot(vrel, c.normal);
+            const Real vn = dot(relativeVelocity(A, B, c), c.normal);
             Real dLambda = (c.velocityBias - vn) * c.normalMass;
             // The accumulated normal impulse can only PUSH (>= 0) — a contact
             // never pulls bodies together. We clamp the total, not the delta.
@@ -101,8 +122,7 @@ void solveVelocities(std::vector<ContactConstraint>& cs, std::vector<RigidBody>&
         // that the surfaces slip. We solve each tangent direction and clamp.
         const Real maxFriction = c.friction * c.normalImpulse;
         auto solveFriction = [&](const Vec3& t, Real tMass, Real& accum) {
-            const Vec3 vrel = A.velocityAtPoint(c.point) - B.velocityAtPoint(c.point);
-            const Real vt = dot(vrel, t);
+            const Real vt = dot(relativeVelocity(A, B, c), t);
             Real dLambda = -vt * tMass;
             const Real oldImpulse = accum;
             accum = clamp(oldImpulse + dLambda, -maxFriction, maxFriction);
@@ -113,6 +133,22 @@ void solveVelocities(std::vector<ContactConstraint>& cs, std::vector<RigidBody>&
         };
         solveFriction(c.t1, c.t1Mass, c.tangent1Impulse);
         solveFriction(c.t2, c.t2Mass, c.tangent2Impulse);
+
+        // --- Rolling resistance: oppose turning, clamped the same way ---------
+        // Ask for the twist that would stop the two bodies turning against each
+        // other, then allow at most (coefficient x normal impulse) of it. A slow
+        // ball is held still; a fast one only loses a little speed each step.
+        if (c.rollingFriction > 0) {
+            const Vec3 spin = c.invIA * A.angularMomentum - c.invIB * B.angularMomentum;
+            const Vec3 old = c.rollingImpulse;
+            Vec3 total = old - c.rollingMass * spin;
+            const Real limit = c.rollingFriction * c.normalImpulse;
+            const Real size = length(total);
+            if (size > limit) total = total * (limit / size);
+            c.rollingImpulse = total;
+            A.applyAngularImpulse(total - old);
+            B.applyAngularImpulse(old - total);
+        }
     }
 }
 

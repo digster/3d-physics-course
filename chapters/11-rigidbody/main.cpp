@@ -28,6 +28,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 using namespace p3d;
@@ -120,6 +123,8 @@ struct RigidBodyDemo : App {
             bodies.push_back(makeBody({0, 0.4f, 0}));
             spinAbout(bodies.back(), axisByMoment[1], 6.0f);
         }
+        startEnergy.clear();
+        for (const RigidBody& b : bodies) startEnergy.push_back(b.kineticEnergy());
     }
 
     void fixedUpdate(Real dt) override {
@@ -135,6 +140,10 @@ struct RigidBodyDemo : App {
             }
         }
         for (RigidBody& b : bodies) b.integrate(dt);
+
+        // Scene 3's body coasts away for good (nothing slows it), so replay the kick
+        // once it has left the stage.
+        if (sceneVariant() == 3 && length(bodies[0].position) > 7) onReset();
     }
 
     void drawHandle(Renderer3D& r, const RigidBody& b) {
@@ -182,6 +191,20 @@ struct RigidBodyDemo : App {
         out.emplace_back("1 Dzhanibekov   2 three axes   3 force at a point");
         return out;
     }
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        for (const RigidBody& b : bodies) {
+            if (!isFinite(b.position) || !isFinite(b.angularMomentum)) return "a body's state is not a number";
+            if (std::fabs(length(b.orientation) - 1) > 1e-3f) return "an orientation is no longer a unit quaternion";
+        }
+        // Free spin: nothing pushes on it, so its energy must hold (scenes 1 and 2).
+        for (size_t i = 0; sceneVariant() != 3 && i < bodies.size(); ++i)
+            if (std::fabs(bodies[i].kineticEnergy() / startEnergy[i] - 1) > 0.02f) return "a free spin changed energy";
+        return {};
+    }
+
+    std::vector<Real> startEnergy;    // per body, recorded on reset
 };
 
 int main(int argc, char** argv) { return RigidBodyDemo{}.run(argc, argv); }

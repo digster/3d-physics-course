@@ -50,18 +50,15 @@ void SoftBody::buildCube(const Vec3& center, Real size, int n, Real compliance, 
             }
 
     buildSurface();
-    updateMesh();
 }
 
 // Build the triangle list for the six outer faces of the lattice. The soft body
 // is drawn double-sided, so winding doesn't matter — we just need the surface
-// quads. Indices point into the full particle array; positions are refreshed in
-// updateMesh().
+// quads. Indices point into the full particle array.
 void SoftBody::buildSurface() {
-    surfaceMesh.positions.assign(particles.size(), Vec3{});
-    surfaceMesh.indices.clear();
+    surface.clear();
     auto quad = [&](int a, int b, int c, int d) {
-        surfaceMesh.indices.insert(surfaceMesh.indices.end(), {a, b, c, a, c, d});
+        surface.insert(surface.end(), {a, b, c, a, c, d});
     };
     for (int i = 0; i < nx - 1; ++i)
         for (int j = 0; j < ny - 1; ++j) {
@@ -78,11 +75,6 @@ void SoftBody::buildSurface() {
             quad(index(0,j,k), index(0,j+1,k), index(0,j+1,k+1), index(0,j,k+1));               // -x
             quad(index(nx-1,j,k), index(nx-1,j+1,k), index(nx-1,j+1,k+1), index(nx-1,j,k+1));   // +x
         }
-}
-
-void SoftBody::updateMesh() {
-    for (size_t i = 0; i < particles.size(); ++i)
-        surfaceMesh.positions[i] = particles[i].position;
 }
 
 void SoftBody::step(Real dt, int substeps, const Vec3& gravity, Real groundY) {
@@ -125,16 +117,25 @@ void SoftBody::step(Real dt, int substeps, const Vec3& gravity, Real groundY) {
             pb.position -= corr * pb.invMass;
         }
 
-        // --- Collide with the floor, with a touch of friction ----------------
+        // --- Collide with the floor, with Coulomb friction -------------------
+        // This is Chapter 17's friction cone, spoken in positions instead of
+        // impulses. Lifting the particle out of the floor by `depth` plays the part
+        // of the normal impulse, so friction may undo at most mu * depth of this
+        // substep's sideways movement. Tying friction to depth is what makes the
+        // result independent of the substep count. Halve the substep and gravity
+        // digs in only a quarter as deep, so friction takes back a quarter of the
+        // distance, twice as often: the same braking overall. (Removing a fixed
+        // FRACTION of the slide per substep would brake harder the finer you step.)
         for (Particle& p : particles) {
-            if (p.isStatic()) continue;
-            if (p.position.y < groundY) {
-                p.position.y = groundY;
-                // Friction: pull the horizontal position part-way back toward
-                // where it was, bleeding off sideways sliding.
-                p.position.x += (p.prevPosition.x - p.position.x) * 0.3f;
-                p.position.z += (p.prevPosition.z - p.position.z) * 0.3f;
-            }
+            if (p.isStatic() || p.position.y >= groundY) continue;
+            const Real depth = groundY - p.position.y;
+            p.position.y = groundY;
+
+            const Vec3 slide{p.position.x - p.prevPosition.x, 0, p.position.z - p.prevPosition.z};
+            const Real dist  = length(slide);
+            const Real limit = friction * depth;
+            // Inside the cone it grips (undo the whole slide); outside, it slips.
+            p.position -= (dist <= limit) ? slide : slide * (limit / dist);
         }
 
         // --- Set velocity from the actual movement this substep --------------
@@ -143,8 +144,6 @@ void SoftBody::step(Real dt, int substeps, const Vec3& gravity, Real groundY) {
             p.velocity = (p.position - p.prevPosition) * (Real(1) / h);
         }
     }
-
-    updateMesh();
 }
 
 }  // namespace p3d

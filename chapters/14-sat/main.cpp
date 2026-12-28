@@ -23,6 +23,10 @@
 #include "physics/sat.hpp"
 #include "physics/narrowphase.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 using namespace p3d;
@@ -78,7 +82,7 @@ struct SatDemo : App {
 
         collectContacts();
         if (v == 2)
-            for (int pass = 0; pass < 6; ++pass) { collectContacts(); resolve(); }
+            for (int pass = 0; pass < 6; ++pass) { resolve(); collectContacts(); }
     }
 
     void collectContacts() {
@@ -100,21 +104,42 @@ struct SatDemo : App {
             }
     }
 
+    // Crude separation, just enough to watch a stack settle: move overlapping boxes
+    // apart and cancel their approach speed. Real collision response is Part V.
     void resolve() {
-        for (const Contact& c : contacts) {
-            Box& a = boxes[c.a];
-            if (c.b < 0) {
-                if (a.invMass <= 0) continue;
-                a.pos += c.normal * c.penetration;
-                if (dot(a.vel, c.normal) < 0) a.vel -= c.normal * dot(a.vel, c.normal);
-            } else {
-                Box& b = boxes[c.b];
-                const Real wsum = a.invMass + b.invMass;
-                if (wsum <= 0) continue;
-                const Vec3 corr = c.normal * (c.penetration / wsum * 0.6f);   // relax a bit
-                a.pos += corr * a.invMass;
-                b.pos -= corr * b.invMass;
-            }
+        constexpr Real kSlop = 0.005f;   // leave a sliver of overlap, so contacts persist
+        for (size_t i = 0; i < contacts.size();) {
+            // The points of one manifold sit next to each other and all describe the
+            // SAME overlap, so push the pair apart once, by its deepest point.
+            // (Pushing once per point would overshoot fourfold.)
+            const Contact* deepest = &contacts[i];
+            size_t next = i;
+            for (; next < contacts.size() && contacts[next].a == contacts[i].a &&
+                   contacts[next].b == contacts[i].b; ++next)
+                if (contacts[next].penetration > deepest->penetration) deepest = &contacts[next];
+            separate(*deepest, std::max(Real(0), deepest->penetration - kSlop));
+            i = next;
+        }
+    }
+
+    void separate(const Contact& c, Real depth) {
+        Box& a = boxes[c.a];
+        Box* b = (c.b < 0) ? nullptr : &boxes[c.b];            // null = the floor plane
+        const Real wa = a.invMass, wb = b ? b->invMass : 0;    // the floor never moves
+        if (wa + wb <= 0) return;
+
+        // Share the move by inverse mass: a static box (0) stays put.
+        const Vec3 move = c.normal * (depth / (wa + wb));
+        a.pos += move * wa;
+        if (b) b->pos -= move * wb;
+
+        // Without this, a resting box keeps gaining speed "through" its support until
+        // one step carries it deep inside, and SAT ejects it out of the side.
+        const Real closing = dot(a.vel - (b ? b->vel : Vec3{}), c.normal);
+        if (closing < 0) {
+            const Vec3 stop = c.normal * (closing / (wa + wb));
+            a.vel -= stop * wa;
+            if (b) b->vel += stop * wb;
         }
     }
 
@@ -143,6 +168,16 @@ struct SatDemo : App {
         std::snprintf(buf, sizeof(buf), "contact points in manifold: %d", int(contacts.size()));
         return {buf, "coral dots = manifold, green arrow = SAT normal",
                 "1 slide-through   2 stack   3 tilted (edge-edge)"};
+    }
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        for (const Box& b : boxes) if (!isFinite(b.pos)) return "a box's position is not a number";
+        if (sceneVariant() == 2) {
+            if (boxes[3].pos.y < 2.5f) return "the little stack collapsed";
+            if (contacts.size() < 12) return "a resting box lost part of its four-point manifold";
+        }
+        return {};
     }
 };
 

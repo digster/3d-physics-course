@@ -48,7 +48,7 @@ inline constexpr Real clamp(Real v, Real lo, Real hi) {
 inline constexpr Real lerp(Real a, Real b, Real t) { return a + (b - a) * t; }
 
 // Sign as -1 / 0 / +1. Handy for friction and restitution direction logic.
-inline constexpr Real sign(Real v) { return (Real(0) < v) - (v < Real(0)); }
+inline constexpr Real sign(Real v) { return static_cast<Real>((Real(0) < v) - (v < Real(0))); }
 
 // Squaring shows up everywhere (kinetic energy, distances). A named helper
 // reads better than `x * x` buried in a longer expression.

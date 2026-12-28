@@ -10,6 +10,10 @@
 #include "physics/rigidbody.hpp"
 #include "physics/inertia.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <string>
+
 using namespace p3d;
 
 static bool close(Real a, Real b, Real eps = 1e-4f) { return std::fabs(a - b) <= eps; }
@@ -127,4 +131,33 @@ TEST_CASE("Parallel-axis theorem adds the expected offset term") {
     CHECK(close(shifted.at(0,0) - Icom.at(0,0), 18.0f, 1e-2f));
     CHECK(close(shifted.at(2,2) - Icom.at(2,2), 18.0f, 1e-2f));
     CHECK(close(shifted.at(1,1) - Icom.at(1,1), 0.0f,  1e-3f));
+}
+
+TEST_CASE("Inverse inertia is right for bodies of any size and mass") {
+    // From a football to a tower block. The determinant of an inertia tensor
+    // scales with (mass x size^2) cubed, so "is it tiny?" says nothing about
+    // whether the matrix can be inverted.
+    struct Shape { std::string name; Mat3 I; };
+    const Shape shapes[] = {
+        {"2 cm die, 5 g",       inertia::box(0.005f, {0.01f, 0.01f, 0.01f})},
+        {"football",            inertia::sphere(0.43f, 0.11f)},
+        {"20 cm crate, 1 kg",   inertia::box(1.0f, {0.1f, 0.1f, 0.1f})},
+        {"1 m crate, 1 kg",     inertia::box(1.0f, {0.5f, 0.5f, 0.5f})},
+        {"long thin rod",       inertia::box(1.0f, {0.005f, 1.0f, 0.005f})},
+        {"shipping container",  inertia::box(20000.0f, {1.2f, 1.3f, 6.0f})},
+    };
+    for (const Shape& s : shapes) {
+        CAPTURE(s.name);
+        RigidBody b;
+        b.setInertia(s.I);
+        const Mat3 product = b.invInertiaBody * s.I;   // must be the identity
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c)
+                CHECK(close(product.at(r,c), (r == c) ? 1.0f : 0.0f, 1e-3f));
+    }
+}
+
+TEST_CASE("A matrix with no inverse gives zero, not a made-up answer") {
+    CHECK(close(inverse(Mat3{}) * Vec3{1, 2, 3}, Vec3{}));                  // all zeros
+    CHECK(close(inverse(Mat3::diagonal({1, 0, 1})) * Vec3{1, 2, 3}, Vec3{}));  // flattens y
 }

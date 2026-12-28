@@ -108,6 +108,15 @@ Mat4 viewMatrix() const { return lookAt(position(), target, axis::Y); }</code></
   <p>On a closed solid, you never see the back of a face — the front of the object is
   in the way. So for each triangle we ask “does this face point toward the camera?”
   with a dot product, and skip it if not. That halves the triangles we draw, for free:</p>
+  <div class="callout tip">
+    <span class="label">Which side is the front?</span>
+    A triangle’s front is decided by the <strong>order of its corners</strong>: seen from the front,
+    they run counter-clockwise. Get the order wrong and the test below throws away the wrong half,
+    so you look through the near side and see the far wall from inside. On a ball this is
+    surprisingly hard to notice, because the outline is perfect. Only the light is off. Every ball
+    in this course was inside-out, and lit from below, until we wrote a test that checks which way
+    each triangle faces.
+  </div>
   <pre><code class="cpp">// The view-space normal points toward the camera for front faces, so a
 // non-negative dot with the triangle centroid means "facing away" → skip it.
 const Vec3 viewNormal = cross(v1 - v0, v2 - v0);
@@ -135,12 +144,31 @@ if (!wireframe_ &amp;&amp; dot(viewNormal, centroid) &gt;= 0) continue;</code></
     <figcaption>Sort by depth, paint far-to-near. Later (nearer) triangles cover earlier
     ones, so occlusion falls out of the draw order.</figcaption>
   </figure>
+  <h4>Where one depth isn’t enough</h4>
+  <p>Each triangle gets a single depth: the average of its three corners. For a small triangle
+  that’s a fair summary. For a big one it isn’t. Picture a ball standing far back on a large floor.
+  If the floor is one huge triangle reaching from your feet to the horizon, its <em>average</em>
+  depth is somewhere in the middle, nearer to you than the ball. So the floor gets painted
+  after the ball, right over it, and the ball vanishes.</p>
+  <p>The cure is to cut big triangles into pieces about as big as the objects standing on them. Then
+  the patch of floor under the ball has a depth of its own and sorts where it should. We halve the
+  longest edge, over and over, until every edge is at most a metre:</p>
+  <pre><code class="cpp">if (longest == ab) {
+    const Vec3 mid = (a + b) * Real(0.5);
+    splitTriangle(a, mid, c, maxEdge, emit);
+    splitTriangle(mid, b, c, maxEdge, emit);
+}</code></pre>
+  <p>(<code>common/render/triangle_split.hpp</code>. The other two edges get the same treatment.) How
+  much does it matter? We put 81 boxes on a floor like the one in Chapter 16 and counted. With two
+  big triangles, the floor hid 45% of what should have been visible. Cut up, it hides 0.2%.</p>
   <div class="callout warn">
-    <span class="label">Its one weakness</span>
+    <span class="label">The weakness that stays</span>
     Triangles that <em>interpenetrate</em> can’t be ordered correctly by a single depth
     value, so they may flicker for a frame. For a physics tutorial that’s fine —
     interpenetration is exactly the state the collision solver is about to fix — and
-    the <kbd>W</kbd> wireframe toggle makes any overlap easy to read.
+    the <kbd>W</kbd> wireframe toggle makes any overlap easy to read. A graphics card avoids all of
+    this with a <strong>depth buffer</strong>, which remembers the nearest depth seen at every
+    single pixel.
   </div>
 
   <h2>Flat shading, in one line of light</h2>

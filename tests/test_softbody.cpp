@@ -7,6 +7,7 @@
 #include <doctest/doctest.h>
 #include "physics/softbody.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 using namespace p3d;
@@ -70,4 +71,26 @@ TEST_CASE("Compliance is stable across substep counts (XPBD's promise)") {
     const Real few  = settledHeight(5);
     const Real many = settledHeight(20);
     CHECK(std::fabs(few - many) < 0.1f);   // similar stiffness regardless of substeps
+}
+
+TEST_CASE("Floor friction does not depend on the substep count") {
+    // Slide a stiff cube along the floor. With Coulomb friction it should stop after
+    // v^2 / (2 mu g), and splitting the frame more finely must not change that.
+    const Real v0 = 3.0f;
+    auto slideDistance = [&](int substeps, Real friction) {
+        SoftBody sb;
+        sb.friction = friction;
+        sb.buildCube({0, 0.5f, 0}, 1.0f, 4, 0.0005f, 3.0f);
+        for (Particle& p : sb.particles) p.velocity = {v0, 0, 0};
+        for (int i = 0; i < 240; ++i) sb.step(1.0f / 120.0f, substeps, {0, -9.81f, 0}, 0.0f);
+        Real x = 0;
+        for (const Particle& p : sb.particles) x += p.position.x;
+        return x / Real(sb.particles.size());
+    };
+    const Real mu = 0.4f, expected = v0 * v0 / (2 * mu * 9.81f);   // about 1.15 m
+    for (int substeps : {4, 12, 24}) {
+        CAPTURE(substeps);
+        CHECK(slideDistance(substeps, mu) == doctest::Approx(expected).epsilon(0.15));
+    }
+    CHECK(slideDistance(12, 0.0f) > 5.5f);   // frictionless: 3 m/s for 2 s, never slows
 }

@@ -19,6 +19,9 @@
 #include "common/render/debug_draw.hpp"
 #include "physics/gjk.hpp"
 
+#include <cmath>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 using namespace p3d;

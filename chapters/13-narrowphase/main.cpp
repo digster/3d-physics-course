@@ -24,7 +24,10 @@
 #include "physics/narrowphase.hpp"
 #include "physics/broadphase.hpp"
 
+#include <cmath>
+#include <cstdio>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace p3d;
@@ -51,10 +54,11 @@ struct NarrowphaseDemo : App {
         camera.pitch    = radians(16);
     }
 
-    std::string caption() const override { return "Ch13: Narrowphase — Spheres & Planes"; }
+    std::string caption() const override { return "Ch13: Narrowphase - Spheres & Planes"; }
 
     void onReset() override {
         balls.clear(); radius.clear(); contacts.clear(); spawnTimer = 0;
+        rng.seed(7);                       // same balls after every reset
         // Container: floor + four inward-facing walls.
         planes = {
             {{0, 1, 0}, 0.0f},
@@ -82,7 +86,20 @@ struct NarrowphaseDemo : App {
         const Vec3 g{0, -9.81f, 0};
         for (Particle& b : balls) { b.clearForces(); force::gravity(b, g); b.integrateForces(dt); }
 
-        // --- Detect all contacts, then apply the crude positional fix ---------
+        // Crude resolution: separate along the normal, cancel the inward velocity.
+        // (No restitution/friction — that is Part V.) Fixing one overlap can cause
+        // another, so take a few passes, and detect AGAIN before each: a contact's
+        // penetration is only true until the balls move. Re-applying an old one pushes
+        // them apart several times over, and they float off like popcorn.
+        for (int pass = 0; pass < 4; ++pass) {
+            findContacts();
+            for (const Contact& c : contacts) resolve(c);
+        }
+        findContacts();      // what we draw: what is touching now, after the fix
+    }
+
+    // Broadphase + narrowphase: fill `contacts` with everything touching right now.
+    void findContacts() {
         contacts.clear();
         const int n = static_cast<int>(balls.size());
 
@@ -109,11 +126,6 @@ struct NarrowphaseDemo : App {
                 c.a = pr.first; c.b = pr.second; contacts.push_back(c);
             }
         }
-
-        // Crude resolution: separate along the normal, cancel the inward velocity.
-        // (No restitution/friction — that is Part V.) A few passes for stability.
-        for (int pass = 0; pass < 4; ++pass)
-            for (const Contact& c : contacts) resolve(c);
     }
 
     void resolve(const Contact& c) {
@@ -159,7 +171,17 @@ struct NarrowphaseDemo : App {
         std::snprintf(buf, sizeof(buf), "balls=%d   contacts this frame=%d",
                       int(balls.size()), int(contacts.size()));
         return {buf, "coral dot = contact point, amber arrow = normal",
-                "1 box   2 more balls   3 + static obstacle   (crude settle; real solver = Part V)"};
+                "1 box   2 more balls   3 + static obstacle   (crude settle; solver: Part V)"};
+    }
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        for (const Particle& b : balls) {
+            const Vec3& p = b.position;
+            if (!isFinite(p)) return "a ball's position is not a number";
+            if (p.y < 0 || std::fabs(p.x) > kW || std::fabs(p.z) > kW) return "a ball escaped the container";
+        }
+        return {};
     }
 };
 

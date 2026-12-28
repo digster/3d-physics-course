@@ -4,6 +4,7 @@
 #include "joint.hpp"
 
 #include <cmath>
+#include <limits>
 
 namespace p3d {
 
@@ -13,7 +14,22 @@ static Real scalarEffMass(Real imA, Real imB, const Mat3& invIA, const Mat3& inv
     const Real k = imA + imB +
                    dot(d, cross(invIA * cross(rA, d), rA)) +
                    dot(d, cross(invIB * cross(rB, d), rB));
-    return (k > kEpsilon) ? Real(1) / k : Real(0);
+    return (k > 0) ? Real(1) / k : Real(0);   // k == 0 only if neither body can move
+}
+
+// The gap between two anchors that are meant to coincide.
+static Real anchorGap(const std::vector<RigidBody>& bodies, const Joint& j,
+                      const Vec3& localA, const Vec3& localB) {
+    return distance(bodies[j.bodyA].worldPoint(localA), bodies[j.bodyB].worldPoint(localB));
+}
+Real DistanceJoint::positionError(const std::vector<RigidBody>& bodies) const {
+    return std::fabs(anchorGap(bodies, *this, localA, localB) - restLength);
+}
+Real BallSocketJoint::positionError(const std::vector<RigidBody>& bodies) const {
+    return anchorGap(bodies, *this, localA, localB);
+}
+Real HingeJoint::positionError(const std::vector<RigidBody>& bodies) const {
+    return anchorGap(bodies, *this, localA, localB);
 }
 
 // ---------------------------------------------------------------------------
@@ -31,7 +47,8 @@ void DistanceJoint::prepare(std::vector<RigidBody>& bodies, Real dt) {
     const Real dist = length(d);
     n = (dist > kEpsilon) ? d * (Real(1) / dist) : Vec3{1, 0, 0};
 
-    effMass = scalarEffMass(A.invMass, B.invMass, A.invInertiaWorld(), B.invInertiaWorld(), rA, rB, n);
+    cacheInertia(bodies);
+    effMass = scalarEffMass(A.invMass, B.invMass, invIA, invIB, rA, rB, n);
     bias = (beta / dt) * (dist - restLength);     // pull toward the rest length
 }
 
@@ -45,7 +62,7 @@ void DistanceJoint::solve(std::vector<RigidBody>& bodies) {
     RigidBody& A = bodies[bodyA];
     RigidBody& B = bodies[bodyB];
     // Relative speed along the rod (how fast the length is changing).
-    const Real cdot = dot(B.velocityAtPoint(worldB) - A.velocityAtPoint(worldA), n);
+    const Real cdot = dot(anchorVelocity(B, invIB, rB) - anchorVelocity(A, invIA, rA), n);
     const Real lambda = -(cdot + bias) * effMass;   // unclamped: a rod can push or pull
     accum += lambda;
     const Vec3 P = n * lambda;
@@ -64,8 +81,7 @@ void BallSocketJoint::prepare(std::vector<RigidBody>& bodies, Real dt) {
     rA = worldA - A.position;
     rB = worldB - B.position;
 
-    const Mat3 invIA = A.invInertiaWorld();
-    const Mat3 invIB = B.invInertiaWorld();
+    cacheInertia(bodies);
 
     // K = (mA⁻¹+mB⁻¹)·I − skew(rA)·IA⁻¹·skew(rA) − skew(rB)·IB⁻¹·skew(rB).
     // Inverting K turns "the relative velocity error" into "the impulse to fix it".
@@ -85,7 +101,7 @@ void BallSocketJoint::warmStart(std::vector<RigidBody>& bodies) {
 void BallSocketJoint::solve(std::vector<RigidBody>& bodies) {
     RigidBody& A = bodies[bodyA];
     RigidBody& B = bodies[bodyB];
-    const Vec3 vrel = A.velocityAtPoint(worldA) - B.velocityAtPoint(worldB);
+    const Vec3 vrel = anchorVelocity(A, invIA, rA) - anchorVelocity(B, invIB, rB);
     const Vec3 P = effMass * (-(vrel + bias));   // 3×3 solve, no clamp (equality)
     accum += P;
     A.applyImpulse(P, worldA);
@@ -106,8 +122,7 @@ void HingeJoint::prepare(std::vector<RigidBody>& bodies, Real dt) {
     worldB = B.worldPoint(localB);
     rA = worldA - A.position;
     rB = worldB - B.position;
-    const Mat3 invIA = A.invInertiaWorld();
-    const Mat3 invIB = B.invInertiaWorld();
+    cacheInertia(bodies);
     Mat3 K = Mat3::identity() * (A.invMass + B.invMass);
     K = K - skew(rA) * invIA * skew(rA) - skew(rB) * invIB * skew(rB);
     pointMass = inverse(K);
@@ -126,7 +141,10 @@ void HingeJoint::prepare(std::vector<RigidBody>& bodies, Real dt) {
     const Real k11 = dot(t1, invSum * t1), k12 = dot(t1, invSum * t2);
     const Real k21 = dot(t2, invSum * t1), k22 = dot(t2, invSum * t2);
     const Real det = k11 * k22 - k12 * k21;
-    const Real invDet = (std::fabs(det) > kEpsilon) ? Real(1) / det : 0;
+    // Judge "singular" relative to the entries, not by an absolute size: heavy
+    // bodies have tiny inverse inertias, and their hinges must still work.
+    const bool solvable = det > std::numeric_limits<Real>::epsilon() * k11 * k22;
+    const Real invDet = solvable ? Real(1) / det : 0;
     angMassInv[0] =  k22 * invDet; angMassInv[1] = -k12 * invDet;
     angMassInv[2] = -k21 * invDet; angMassInv[3] =  k11 * invDet;
 
@@ -153,7 +171,7 @@ void HingeJoint::solve(std::vector<RigidBody>& bodies) {
     // Angular part: cancel the relative spin PERPENDICULAR to the hinge axis,
     // which keeps the two axes aligned while leaving rotation about the axis free.
     {
-        const Vec3 wrel = B.angularVelocity() - A.angularVelocity();
+        const Vec3 wrel = invIB * B.angularMomentum - invIA * A.angularMomentum;
         const Real c1 = dot(wrel, t1) + angBias1;
         const Real c2 = dot(wrel, t2) + angBias2;
         const Real l1 = -(angMassInv[0] * c1 + angMassInv[1] * c2);
@@ -166,7 +184,7 @@ void HingeJoint::solve(std::vector<RigidBody>& bodies) {
     // Point part LAST, so the pivot is exactly satisfied at the end of each pass
     // (solving it after the angular impulse avoids the two fighting each other).
     {
-        const Vec3 vrel = A.velocityAtPoint(worldA) - B.velocityAtPoint(worldB);
+        const Vec3 vrel = anchorVelocity(A, invIA, rA) - anchorVelocity(B, invIB, rB);
         const Vec3 P = pointMass * (-(vrel + pointBias));
         pointAccum += P;
         A.applyImpulse(P, worldA);

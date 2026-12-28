@@ -33,9 +33,6 @@
     { part: "Part VII · Beyond Rigid Bodies", num: "20", slug: "20-xpbd", title: "XPBD & Soft Bodies" },
   ];
 
-  // The course is complete — no upcoming parts.
-  const UPCOMING = [];
-
   // Reference appendices (not chapters), listed after the chapters in the sidebar.
   const APPENDICES = [
     { slug: "a-math-cheatsheet",   title: "A · Math Cheat-Sheet" },
@@ -55,8 +52,15 @@
   const toHome = inSub ? "../index.html" : "index.html";
 
   // --- Theme -----------------------------------------------------------------
+  // Some browsers refuse localStorage outright (private windows, or pages opened
+  // straight from disk with strict settings) by throwing. Forgetting the theme is
+  // fine; letting the exception take the sidebar down with it is not.
+  const store = {
+    get(key)        { try { return localStorage.getItem(key); } catch (e) { return null; } },
+    set(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* not saved */ } },
+  };
   function applyStoredTheme() {
-    const t = localStorage.getItem("theme");
+    const t = store.get("theme");
     if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
   }
   function toggleTheme() {
@@ -66,7 +70,7 @@
       : window.matchMedia("(prefers-color-scheme: dark)").matches;
     const next = showingDark ? "light" : "dark";
     document.documentElement.dataset.theme = next;
-    localStorage.setItem("theme", next);
+    store.set("theme", next);
     document.dispatchEvent(new CustomEvent("themechange"));
   }
   applyStoredTheme();
@@ -76,16 +80,17 @@
     const bar = document.createElement("header");
     bar.className = "topbar";
     bar.innerHTML =
-      '<button class="menu-btn" aria-label="Menu">☰</button>' +
+      '<button class="menu-btn" aria-label="Chapters" aria-expanded="false">☰</button>' +
       '<a class="brand" href="' + toHome + '"><span class="dot"></span>3D Physics From Scratch</a>' +
       '<span class="spacer"></span>' +
       '<a class="plain" href="' + toHome + '">Contents</a>' +
       '<button class="theme-toggle" aria-label="Toggle theme">◐</button>';
     document.body.prepend(bar);
     bar.querySelector(".theme-toggle").addEventListener("click", toggleTheme);
-    bar.querySelector(".menu-btn").addEventListener("click", () => {
+    const menu = bar.querySelector(".menu-btn");
+    menu.addEventListener("click", () => {
       const sb = document.querySelector(".sidebar");
-      if (sb) sb.classList.toggle("open");
+      if (sb) menu.setAttribute("aria-expanded", String(sb.classList.toggle("open")));
     });
   }
 
@@ -93,18 +98,18 @@
   function buildSidebar(currentNum, currentAppendix) {
     const nav = document.createElement("nav");
     nav.className = "sidebar";
+    nav.setAttribute("aria-label", "Chapters");
+    const mark = (isCurrent) => (isCurrent ? ' class="current" aria-current="page"' : "");
     let html = "";
     let lastPart = "";
     CHAPTERS.forEach((c) => {
       if (c.part !== lastPart) { html += "<h4>" + c.part + "</h4>"; lastPart = c.part; }
-      const cls = c.num === currentNum ? "current" : "";
-      html += '<a class="' + cls + '" href="' + toChapter(c.slug) + '">' +
+      html += "<a" + mark(c.num === currentNum) + ' href="' + toChapter(c.slug) + '">' +
               '<span class="ch-num">' + c.num + "</span>" + c.title + "</a>";
     });
     html += "<h4>Appendices</h4>";
     APPENDICES.forEach((a) => {
-      const cls = a.slug === currentAppendix ? "current" : "";
-      html += '<a class="' + cls + '" href="' + toAppendix(a.slug) + '">' + a.title + "</a>";
+      html += "<a" + mark(a.slug === currentAppendix) + ' href="' + toAppendix(a.slug) + '">' + a.title + "</a>";
     });
     nav.innerHTML = html;
     return nav;
@@ -117,12 +122,13 @@
     const prev = CHAPTERS[idx - 1], next = CHAPTERS[idx + 1];
     const pager = document.createElement("nav");
     pager.className = "pager";
+    pager.setAttribute("aria-label", "Previous and next chapter");
     const prevHtml = prev
       ? '<a class="prev" href="' + toChapter(prev.slug) + '"><div class="dir">← Previous</div><div class="ttl">' + prev.num + " · " + prev.title + "</div></a>"
       : '<a class="prev disabled"><div class="dir">← Previous</div><div class="ttl">Start of course</div></a>';
     const nextHtml = next
       ? '<a class="next" href="' + toChapter(next.slug) + '"><div class="dir">Next →</div><div class="ttl">' + next.num + " · " + next.title + "</div></a>"
-      : '<a class="next disabled"><div class="dir">Next →</div><div class="ttl">More coming soon</div></a>';
+      : '<a class="next" href="' + toAppendix(APPENDICES[0].slug) + '"><div class="dir">You finished the course! Next →</div><div class="ttl">Appendix ' + APPENDICES[0].title + "</div></a>";
     pager.innerHTML = prevHtml + nextHtml;
     return pager;
   }
@@ -133,8 +139,12 @@
     "inline int long mutable namespace new noexcept not nullptr operator or private protected public " +
     "register return short signed sizeof static static_cast struct switch template this throw true try " +
     "typedef typename union unsigned using virtual void volatile while override final").split(" "));
-  const TYPES = new Set(("Real Vec3 Vec4 Mat4 Quat Color Mesh State App Renderer3D OrbitCamera AccelFn " +
-    "SDL_Renderer SDL_Window SDL_Event size_t Uint8 Uint64 std string vector deque array function").split(" "));
+  const TYPES = new Set(("Real Vec3 Vec4 Mat3 Mat4 Quat Color Mesh State App Renderer3D OrbitCamera AccelFn " +
+    "Particle DistanceConstraint RigidBody Collider World Contact ContactConstraint SolverConfig " +
+    "AABB BroadPair Obb Candidate Simplex SupportPoint EFace Penetration Joint DistanceJoint " +
+    "BallSocketJoint HingeJoint SoftBody Spring " +
+    "SDL_Renderer SDL_Window SDL_Event size_t uint64_t Uint8 Uint64 std string vector deque array " +
+    "function pair unordered_map").split(" "));
 
   function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 
@@ -228,9 +238,24 @@
 
     function cssVar(name) { return getComputedStyle(document.body).getPropertyValue(name).trim(); }
 
-    function frame() {
+    // Advance every integrator by one step and remember where it went.
+    function advance() {
       const dt = parseFloat(dtSlider.value);
-      dtOut.textContent = dt.toFixed(3);
+      methods.forEach((m, i) => {
+        states[i] = m.step(states[i], dt);
+        const s = states[i];
+        trails[i].push([s.x, s.y]);
+        if (trails[i].length > 400) trails[i].shift();
+        // Restart a runaway (explicit Euler can diverge to infinity).
+        if (!isFinite(s.x) || Math.abs(s.x) > 12) {
+          const r = 1.4, omega = Math.sqrt(K);
+          states[i] = { x: r, y: 0, vx: 0, vy: omega * r }; trails[i] = [];
+        }
+      });
+    }
+
+    function draw() {
+      dtOut.textContent = parseFloat(dtSlider.value).toFixed(3);
 
       // Fit the drawing buffer to the element's CSS size (crisp on HiDPI).
       const cssW = canvas.clientWidth, cssH = 300;
@@ -249,17 +274,9 @@
       ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(cssW, cy);
       ctx.moveTo(cx, 0); ctx.lineTo(cx, cssH); ctx.stroke();
 
-      // Step + draw each integrator.
       let energyText = "";
       methods.forEach((m, i) => {
-        states[i] = m.step(states[i], dt);
         const s = states[i];
-        trails[i].push([s.x, s.y]);
-        if (trails[i].length > 400) trails[i].shift();
-        // Clamp runaway (explicit Euler can diverge to infinity).
-        if (!isFinite(s.x) || Math.abs(s.x) > 12) { const r = 1.4, omega = Math.sqrt(K);
-          states[i] = { x: r, y: 0, vx: 0, vy: omega * r }; trails[i] = []; }
-
         ctx.strokeStyle = m.color; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.5;
         ctx.beginPath();
         trails[i].forEach((pt, j) => { const [px, py] = P(pt[0], pt[1]); j ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
@@ -272,9 +289,34 @@
         energyText += m.name + " E=" + (isFinite(E) ? E.toFixed(2) : "∞") + "   ";
       });
       energyOut.textContent = energyText;
+    }
+
+    // Readers who ask their system for less motion get the finished picture, redrawn
+    // when they move the slider, instead of an endless animation.
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const still = () => { reset(); for (let i = 0; i < 300; i++) advance(); draw(); };
+      dtSlider.addEventListener("input", still);
+      resetBtn.addEventListener("click", still);
+      window.addEventListener("resize", draw);
+      document.addEventListener("themechange", draw);
+      still();
+      return;
+    }
+
+    // Animate, but only while the widget is on screen.
+    let running = false;
+    function frame() {
+      if (!running) return;
+      advance();
+      draw();
       requestAnimationFrame(frame);
     }
-    requestAnimationFrame(frame);
+    new IntersectionObserver(([entry]) => {
+      const start = entry.isIntersecting && !running;
+      running = entry.isIntersecting;
+      if (start) requestAnimationFrame(frame);
+    }).observe(canvas);
+    draw();
   }
 
   // --- Interactive widget: damping ------------------------------------------
@@ -365,6 +407,7 @@
 
     slider.addEventListener("input", draw);
     window.addEventListener("resize", draw);
+    document.addEventListener("themechange", draw);   // canvases don't restyle themselves
     draw();
   }
 
@@ -432,6 +475,7 @@
     sep.addEventListener("input", draw);
     ang.addEventListener("input", draw);
     window.addEventListener("resize", draw);
+    document.addEventListener("themechange", draw);   // canvases don't restyle themselves
     draw();
   }
 
@@ -502,6 +546,7 @@
     }
     slider.addEventListener("input", draw);
     window.addEventListener("resize", draw);
+    document.addEventListener("themechange", draw);   // canvases don't restyle themselves
     draw();
   }
 
@@ -535,7 +580,4 @@
     document.querySelectorAll(".js-sat-widget").forEach(initSatWidget);
     document.querySelectorAll(".js-restitution-widget").forEach(initRestitutionWidget);
   });
-
-  // Expose the upcoming-parts list for the home page to render.
-  window.__P3D_UPCOMING = UPCOMING;
 })();

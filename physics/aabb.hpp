@@ -15,6 +15,8 @@
 #include "../common/math/vec3.hpp"
 #include "../common/math/quat.hpp"
 
+#include <cmath>
+
 namespace p3d {
 
 struct AABB {

@@ -12,7 +12,8 @@
 //        is deterministic and stable regardless of frame rate,
 //      * routes mouse drags to the orbit camera and provides key state,
 //      * draws an on-screen HUD and the standard controls,
-//      * supports `--selftest`: render a few frames headless, save a BMP, exit.
+//      * supports `--selftest`: run a few simulated seconds with no window, ask
+//        the chapter whether its physics still holds (selfCheck), save a BMP, exit.
 //
 //  A minimal chapter looks like:
 //      struct Demo : App {
@@ -69,6 +70,11 @@ protected:
     virtual void onReset() {}
     // Extra lines to show in the HUD (e.g. energy, body count).
     virtual std::vector<std::string> hudLines() const { return {}; }
+    // Is the simulation still behaving? Called at the end of a --selftest run. Return
+    // an empty string if all is well, or a sentence saying what went wrong. This is
+    // what turns every demo into an integration test: "the tower is still standing",
+    // "no ball left the bin", "the joints hold".
+    virtual std::string selfCheck() const { return {}; }
     // A short chapter title / hint shown at the top of the HUD.
     virtual std::string caption() const { return "3D Physics"; }
 
@@ -88,10 +94,11 @@ protected:
 
 private:
     void processEvents();
+    void drawFrame(Real alpha);     // clear + 3D scene + HUD (does not present)
     void drawHud();
-    bool initSDL(bool hidden);
+    bool initSDL(bool headless);
     void shutdownSDL();
-    int  runSelfTest(int frames, const std::string& outPath);
+    int  runSelfTest(int ticks, const std::string& outPath);
 
     Config cfg_;
     SDL_Window*   window_{nullptr};

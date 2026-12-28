@@ -23,7 +23,9 @@
 #include "physics/particle.hpp"
 #include "physics/forces.hpp"
 
+#include <cmath>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace p3d;
@@ -62,6 +64,7 @@ struct ParticlesDemo : App {
     }
 
     void onReset() override {
+        rng.seed(1337);                    // same fountain after every reset
         particles.assign(kCount, Particle{});
         life.assign(kCount, 0.0f);
         // Stagger the initial lifetimes so droplets don't all launch in unison.
@@ -120,6 +123,15 @@ struct ParticlesDemo : App {
     std::vector<std::string> hudLines() const override {
         return {"1 fountain   2 + wind   3 no drag (compare the arcs)",
                 std::string("particles=") + std::to_string(kCount)};
+    }
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        for (const Particle& p : particles) {
+            if (!isFinite(p.position)) return "a droplet's position is not a number";
+            if (p.position.y < kGroundY) return "a droplet fell through the floor";
+        }
+        return {};
     }
 };
 

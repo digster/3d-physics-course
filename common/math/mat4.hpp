@@ -220,7 +220,9 @@ inline constexpr Mat4 transpose(const Mat4& m) {
 
 // General 4x4 inverse via cofactors (adjugate / determinant). We rarely need
 // the fully general case, but it is handy for tests and for undoing a compound
-// transform. Returns the identity if the matrix is singular (det ~ 0).
+// transform. Returns the identity if the matrix is singular. We only reject a
+// determinant whose reciprocal overflows: a uniform scale of 0.001 has a
+// determinant of 0.000000001 and is still perfectly invertible.
 inline Mat4 inverse(const Mat4& in) {
     const Real* m = in.e;  // column-major flat view
     Real inv[16];
@@ -259,9 +261,9 @@ inline Mat4 inverse(const Mat4& in) {
                m[4]*m[2]*m[9] + m[8]*m[1]*m[6] - m[8]*m[2]*m[5];
 
     Real det = m[0]*inv[0] + m[1]*inv[4] + m[2]*inv[8] + m[3]*inv[12];
-    if (std::fabs(det) < kEpsilon) return Mat4::identity();
+    const Real invDet = Real(1) / det;   // ±infinity when det is (nearly) zero
+    if (!std::isfinite(invDet)) return Mat4::identity();
 
-    const Real invDet = Real(1) / det;
     Mat4 out;
     for (int i = 0; i < 16; ++i) out.e[i] = inv[i] * invDet;
     return out;

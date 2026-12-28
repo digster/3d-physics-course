@@ -18,7 +18,7 @@
 
   <h2>Goal</h2>
   <p>Define the contact, and generate one for the easy shapes: sphere–sphere, sphere–plane,
-  and sphere–box. Engine: <code>physics/contact.hpp</code>,
+  sphere–box, and box–plane. Engine: <code>physics/contact.hpp</code>,
   <code>physics/narrowphase.hpp</code>. Demo: <code>chapters/13-narrowphase/main.cpp</code>.</p>
 
   <h2>The contact</h2>
@@ -47,7 +47,7 @@
     </mrow></math>
   </div>
   <p>The normal is just the direction between the centres; the penetration is however much
-  the radii overlap. Three lines of code, and you can already build a ball pit.</p>
+  the radii overlap. A few lines of code, and you can already build a ball pit.</p>
 
   <figure class="diagram">
     <svg viewBox="0 0 560 170" role="img" aria-label="Two overlapping spheres and their contact">
@@ -65,6 +65,32 @@
     is the normal.</figcaption>
   </figure>
 
+  <pre><code class="cpp">bool collideSphereSphere(const Vec3&amp; ca, Real ra, const Vec3&amp; cb, Real rb, Contact&amp; out) {
+    const Vec3 d = ca - cb;                 // from B toward A
+    const Real rsum = ra + rb;
+    const Real dist2 = lengthSq(d);
+    if (dist2 &gt;= rsum * rsum) return false; // too far apart to touch
+
+    const Real dist = std::sqrt(dist2);
+    // If the centres coincide exactly, pick an arbitrary separating direction.
+    out.normal = (dist &gt; kEpsilon) ? d * (Real(1) / dist) : Vec3{0, 1, 0};
+    out.penetration = rsum - dist;
+    out.point = cb + out.normal * rb;       // on B's surface, facing A
+    return true;
+}</code></pre>
+  <p>Two habits here are worth stealing. We compare <em>squared</em> distances first, so the
+  many pairs that miss never pay for a square root. And we ask what happens when the two
+  centres are in exactly the same place: dividing by a distance of zero would produce a NaN
+  (“not a number”), and a single NaN spreads to everything it touches within a few frames. Any
+  direction beats that one, so we pick straight up.</p>
+  <div class="callout math">
+    <span class="label">Worked example</span>
+    Ball A sits at the origin, ball B at <code>(1.5, 0, 0)</code>, both with radius 1.
+    <code>d = A − B = (−1.5, 0, 0)</code>, and its length is 1.5. The radii add up to 2, so they
+    overlap by <code>2 − 1.5 = 0.5</code>. The normal is <code>(−1, 0, 0)</code>: push A to the
+    left. The point is <code>1.5 − 1 = 0.5</code> along x, on the side of B that faces A.
+  </div>
+
   <h2>Sphere vs plane</h2>
   <p>A plane is <math><mo>{</mo><mi>x</mi><mo>:</mo><mi>n</mi><mo>·</mo><mi>x</mi><mo>=</mo><mi>d</mi><mo>}</mo></math>
   — every point whose dot with the unit normal <math><mi>n</mi></math> equals the offset
@@ -73,11 +99,76 @@
   radius, they touch, and the normal is simply the plane’s normal. This one test, pointed
   inward on five planes, is all it takes to build a box that catches falling balls.</p>
 
+  <pre><code class="cpp">// Signed distance of the centre from the plane along +n.
+const Real s = dot(n, c) - offset;
+if (s &gt;= r) return false;               // fully on the outside → no contact
+out.normal = n;                         // plane (B) → sphere (A) is +n
+out.penetration = r - s;
+out.point = c - n * r;                  // the sphere's deepest point</code></pre>
+  <p>“Signed” means the distance knows which side it is on: positive outside, negative once the
+  centre has sunk below the surface. A ball of radius 1 with its centre 0.3 above the floor is
+  0.7 deep. With its centre 0.2 <em>below</em> the floor, <code>s</code> is −0.2 and the same
+  line gives 1.2. No special case needed.</p>
+
   <h2>Sphere vs box</h2>
   <p>The trick: find the closest point on the box to the sphere’s centre by <em>clamping</em>
   the centre (in the box’s local frame) to the box’s extents. If that closest point is within
   a radius, they touch. (If the centre is <em>inside</em> the box, we push it out through the
   nearest face instead.) The same clamp-to-the-box idea reappears constantly in collision code.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 210" role="img" aria-label="Finding the closest point on a box by clamping: a sphere beside a face, a sphere off a corner, and a sphere whose centre is inside">
+      <defs><marker id="sb-n" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="var(--d-b)"/></marker></defs>
+      <!-- beside a face -->
+      <rect x="30" y="80" width="100" height="80" fill="var(--d-d)" opacity="0.18" stroke="var(--d-d)"/>
+      <circle cx="152" cy="115" r="34" fill="var(--d-a)" opacity="0.18" stroke="var(--d-a)"/>
+      <circle cx="152" cy="115" r="3" fill="var(--d-a)"/>
+      <circle cx="130" cy="115" r="4.5" fill="var(--d-c)"/>
+      <line x1="130" y1="115" x2="186" y2="115" stroke="var(--d-b)" stroke-width="2.5" marker-end="url(#sb-n)"/>
+      <text x="105" y="190" text-anchor="middle" font-size="12" fill="var(--d-muted)">beside a face: clamp x</text>
+      <!-- off a corner -->
+      <rect x="250" y="80" width="100" height="80" fill="var(--d-d)" opacity="0.18" stroke="var(--d-d)"/>
+      <circle cx="366" cy="62" r="34" fill="var(--d-a)" opacity="0.18" stroke="var(--d-a)"/>
+      <circle cx="366" cy="62" r="3" fill="var(--d-a)"/>
+      <circle cx="350" cy="80" r="4.5" fill="var(--d-c)"/>
+      <line x1="350" y1="80" x2="389" y2="36" stroke="var(--d-b)" stroke-width="2.5" marker-end="url(#sb-n)"/>
+      <text x="320" y="190" text-anchor="middle" font-size="12" fill="var(--d-muted)">off a corner: clamp x and y</text>
+      <!-- centre inside -->
+      <rect x="480" y="80" width="110" height="80" fill="var(--d-d)" opacity="0.18" stroke="var(--d-d)"/>
+      <circle cx="566" cy="122" r="34" fill="var(--d-a)" opacity="0.18" stroke="var(--d-a)"/>
+      <circle cx="566" cy="122" r="3" fill="var(--d-a)"/>
+      <circle cx="590" cy="122" r="4.5" fill="var(--d-c)"/>
+      <line x1="566" y1="122" x2="622" y2="122" stroke="var(--d-b)" stroke-width="2.5" marker-end="url(#sb-n)"/>
+      <text x="540" y="190" text-anchor="middle" font-size="12" fill="var(--d-muted)">centre inside: nearest face</text>
+    </svg>
+    <figcaption>The red dot is the closest point on the box; the arrow is the way out. Clamping
+    finds faces, edges and corners with the same line of code.</figcaption>
+  </figure>
+
+  <pre><code class="cpp">// Work in the box's local frame, where the box is axis-aligned at the origin.
+const Quat inv = conjugate(boxRot);
+const Vec3 local = rotate(inv, c - boxPos);
+const Vec3 closest = clampToBox(local, half);
+const Vec3 delta = local - closest;</code></pre>
+  <p>The first two lines are a move you will use again and again. The box may be turned any which
+  way, and that is awkward to reason about. So instead of dealing with a tilted box, we tilt
+  <em>our head</em>: rotate the sphere’s centre by the opposite of the box’s rotation, and from
+  there the box is square and centred at the origin. (For a unit quaternion the conjugate
+  <em>is</em> the opposite rotation, as Chapter 10 showed.) When we have the answer, we rotate
+  it back.</p>
+  <p>In that frame “closest point on the box” is one clamp per axis. Say the box has half-widths
+  of 1 and the centre is at <code>(1.8, 0.3, 0)</code>. Clamping to the range −1 to 1 gives
+  <code>(1, 0.3, 0)</code>, a point on the right-hand face. The gap is 0.8, so a ball of radius 1
+  is 0.2 deep.</p>
+  <p>If the centre is <em>inside</em> the box, clamping changes nothing and the gap is zero, so
+  there is no direction to read off it. Then we look for the face that is closest, and send the
+  ball out that way.</p>
+
+  <h2>Box vs plane</h2>
+  <p>A box touches a floor with its corners, so we test all eight and keep the ones that dip
+  below. A box lying flat gives four contacts, one balanced on an edge gives two, and one
+  standing on its tip gives one. This is the first shape that returns <em>several</em> contacts
+  at once, and the next chapter explains why that matters so much.</p>
 
   <h2>Run it</h2>
   <pre><code class="cpp">./build/bin/ch13_narrowphase    # 1 box · 2 more balls · 3 + a static obstacle</code></pre>
@@ -94,11 +185,69 @@
     whole of Part V. Here, the point is simply that we can find the contacts.
   </div>
 
+  <div class="callout warn">
+    <span class="label">A bug we shipped: popcorn</span>
+    Separating one pair of balls can push them into their neighbours, so the demo makes four
+    passes. Our first version found the contacts once and then applied that same list four
+    times. But a contact is only true until something moves! After the first pass the overlap was
+    already gone, and passes two, three and four pushed the balls apart all over again. They
+    floated up like popcorn and drifted out through the walls. The fix is to detect again before
+    each pass. If you take one habit from this page: treat a penetration depth like a weather
+    report, and don’t act on yesterday’s.
+  </div>
+
+  <h2>What this can’t see: tunnelling</h2>
+  <p>There is a hole in everything above, and every engine has to deal with it. We only look at
+  the world at <em>instants</em>, 120 times a second. Between two looks, a body simply jumps.
+  Jump far enough and it goes from one side of a wall to the other without ever being caught
+  touching it. That is called <strong>tunnelling</strong>.</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 640 170" role="img" aria-label="A slow ball is caught overlapping a wall; a fast ball is on one side in one step and the other side in the next">
+      <g fill="var(--d-d)" opacity="0.35"><rect x="150" y="30" width="22" height="100"/><rect x="480" y="30" width="22" height="100"/></g>
+      <g fill="var(--d-a)" opacity="0.25" stroke="var(--d-a)">
+        <circle cx="60" cy="80" r="20"/><circle cx="100" cy="80" r="20"/><circle cx="140" cy="80" r="20"/>
+        <circle cx="410" cy="80" r="20"/><circle cx="560" cy="80" r="20"/>
+      </g>
+      <circle cx="140" cy="80" r="20" fill="none" stroke="var(--d-c)" stroke-width="3"/>
+      <path d="M432 60 Q 485 25 540 60" fill="none" stroke="var(--d-c)" stroke-width="2" stroke-dasharray="5 4"/>
+      <text x="120" y="155" text-anchor="middle" font-size="12" fill="var(--d-muted)">slow: one step lands in the wall</text>
+      <text x="490" y="155" text-anchor="middle" font-size="12" fill="var(--d-muted)">fast: no step ever does</text>
+    </svg>
+    <figcaption>Both balls are drawn once per physics step. The one on the right is never
+    “touching” at any moment we check.</figcaption>
+  </figure>
+  <div class="callout math">
+    <span class="label">How fast is too fast?</span>
+    <p>In one step a body travels <code>speed ÷ 120</code>. Take a ball of radius 0.25 m and a
+    wall 0.2 m thick. To jump clean over the wall it has to cover the wall plus its own width,
+    <code>0.2 + 0.25 + 0.25 = 0.7 m</code>, in one step. That is 84 m/s.</p>
+    <p>Trouble starts earlier, though. If a step leaves the centre just past the <em>middle</em>
+    of the wall, the nearest face is now the far one, and our own test helpfully pushes the ball
+    out on the wrong side. In our engine about one ball in three gets through at 60 m/s. At
+    40 m/s, none do.</p>
+  </div>
+  <p>What can you do about it?</p>
+  <ul>
+    <li><strong>Make walls thick.</strong> Nobody can see how far a floor goes down, so make it a
+      metre. This costs nothing, and it is what our demos do.</li>
+    <li><strong>Take smaller steps.</strong> Half the step doubles the safe speed, and doubles
+      the work.</li>
+    <li><strong>Sweep the shape.</strong> Instead of asking “does the ball touch the wall now?”,
+      ask “does the <em>path</em> of the ball cross it, and when?” This is
+      <strong>continuous collision detection</strong> (CCD). Real engines switch it on just for
+      bullets and other fast things. Ours leaves it out, and it would make a fine project once
+      you finish the course.</li>
+  </ul>
+
   <h2>Experiments</h2>
   <ul>
     <li>Orbit under the pile and watch the amber normals: on the floor they point straight
       up; between two balls they point along the line joining the centres. The normal always
       says “this way out.”</li>
+    <li>In <code>spawnBall</code>, change the starting velocity from −1 to −200, far above the
+      tunnelling speed. The floor still catches every ball. That is because this floor is a true
+      <em>plane</em>: everything below it counts as inside, however far below. A thin box has
+      another side to fall out of; a plane doesn’t.</li>
     <li>Scene <kbd>3</kbd> adds a big static sphere. Balls detect contact against it via the
       same sphere–sphere test — an immovable body is just one with infinite mass.</li>
   </ul>
@@ -109,6 +258,10 @@
       all narrowphase, the input to all response.</li>
     <li>Fix the normal convention once (here, <strong>B → A</strong>) and never break it.</li>
     <li>Sphere tests are cheap: distance-vs-radii, signed distance to a plane, or clamp-to-box.</li>
+    <li>For a tilted shape, move into <strong>its</strong> frame, solve the easy version, and
+      move the answer back.</li>
+    <li>We only check at instants, so very fast bodies can <strong>tunnel</strong>. Thick walls
+      are the cheapest cure.</li>
   </ul>
 </article>
 </body>

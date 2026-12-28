@@ -10,6 +10,7 @@
 #include "physics/forces.hpp"
 #include "physics/constraint.hpp"
 
+#include <cmath>
 #include <vector>
 
 using namespace p3d;
@@ -129,4 +130,26 @@ TEST_CASE("Iterating constraints converges a whole chain") {
     satisfyConstraints(cs, ps, 60);
     for (int i = 0; i < 4; ++i)
         CHECK(close(distance(ps[i].position, ps[i + 1].position), 1.0f, 1e-2f));
+}
+
+TEST_CASE("An anchored spring pulls its particle toward rest length") {
+    Particle p; p.setMass(1.0f); p.position = {0, -3, 0};          // 3 below the anchor, rest 2
+    force::anchoredSpring(p, {0, 0, 0}, 50.0f, 2.0f);
+    CHECK(close(p.forceAccum, Vec3{0, 50, 0}, 1e-3f));              // k * stretch, upward
+    // Damping opposes the stretching speed, whichever way it goes.
+    p.clearForces(); p.velocity = {0, -2, 0};
+    force::anchoredSpring(p, {0, 0, 0}, 50.0f, 2.0f, 5.0f);
+    CHECK(close(p.forceAccum, Vec3{0, 60, 0}, 1e-3f));
+}
+
+TEST_CASE("A bungee pulls when stretched and goes slack when not") {
+    Particle a, b;
+    b.position = {3, 0, 0};
+    force::bungee(a, b, 100.0f, 2.0f);
+    CHECK(close(a.forceAccum, Vec3{100, 0, 0}, 1e-3f));
+    CHECK(close(b.forceAccum, Vec3{-100, 0, 0}, 1e-3f));
+    a.clearForces(); b.clearForces(); b.position = {1, 0, 0};       // closer than rest
+    force::bungee(a, b, 100.0f, 2.0f);
+    CHECK(close(a.forceAccum, Vec3{}));
+    CHECK(close(b.forceAccum, Vec3{}));
 }

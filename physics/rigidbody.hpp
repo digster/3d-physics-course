@@ -143,6 +143,12 @@ struct RigidBody {
         angularMomentum += cross(worldPos - position, impulse);   // dL = r × J
     }
 
+    // An impulse with no push in it, only twist: it changes spin and nothing else.
+    void applyAngularImpulse(const Vec3& impulse) {
+        if (isStatic()) return;
+        angularMomentum += impulse;
+    }
+
     // Advance position & orientation using the CURRENT velocities (after the
     // solver has adjusted them). Complements integrate(), which is force-driven.
     void integratePosition(Real dt) {

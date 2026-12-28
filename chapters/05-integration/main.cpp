@@ -31,8 +31,12 @@
 #include "common/render/debug_draw.hpp"
 
 #include <array>
+#include <cmath>
+#include <cstdio>
 #include <deque>
 #include <functional>
+#include <string>
+#include <vector>
 
 using namespace p3d;
 
@@ -87,6 +91,7 @@ struct IntegrationDemo : App {
 
     // Exact projectile reference (scene 2).
     State projStart;
+    Real flightTime = 0;            // seconds since the last launch
     std::deque<Vec3> exactTrail;
 
     Mesh marker = mesh::sphere(0.12f, 8, 12);
@@ -106,6 +111,7 @@ struct IntegrationDemo : App {
             const State init{{-5, 0.2f, 0}, {4.5f, 8.5f, 0}};
             for (auto& b : bodies) b = init;
             projStart = init;
+            flightTime = 0;
             stepH = fixedDt();
             camera.target = {0, 2.5f, 0}; camera.distance = 16;
             camera.yaw = 0; camera.pitch = radians(6);
@@ -122,6 +128,10 @@ struct IntegrationDemo : App {
     }
 
     void fixedUpdate(Real) override {
+        // Scene 2: once the shot has landed, fire it again (otherwise it falls out of
+        // view and you are left looking at an empty grid).
+        if (sceneVariant() == 2 && flightTime > 0 && exactTrail.back().y < 0) onReset();
+
         // Advance each integrator with the same field and step, and record a
         // trail point so the divergence is visible as a path, not just a dot.
         bodies[0] = stepExplicitEuler(bodies[0], accel, stepH);
@@ -134,7 +144,8 @@ struct IntegrationDemo : App {
         }
         if (sceneVariant() == 2) {
             // Exact solution of constant-acceleration motion: x = x0 + v0 t + ½ a t².
-            const Real T = simTime();
+            flightTime += stepH;
+            const Real T = flightTime;
             const Vec3 g{0, -9.81f, 0};
             const Vec3 exact = projStart.pos + projStart.vel * T + g * (0.5f * T * T);
             exactTrail.push_back(exact);
@@ -179,6 +190,19 @@ struct IntegrationDemo : App {
         }
         out.emplace_back("1 orbit   2 projectile vs exact   3 orbit (big step!)");
         return out;
+    }
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        if (sceneVariant() == 2) {
+            if (distance(bodies[2].pos, exactTrail.back()) > 0.01f) return "RK4 left the exact parabola";
+            return {};
+        }
+        auto energy = [&](int i) { return 0.5f * lengthSq(bodies[i].vel) + 0.5f * kSpring * lengthSq(bodies[i].pos); };
+        const Real start = kSpring * 2.5f * 2.5f;      // half kinetic, half potential
+        if (std::fabs(energy(1) - start) > 0.1f * start) return "semi-implicit Euler lost its orbit";
+        if (energy(0) < 1.05f * start) return "explicit Euler should have gained energy";
+        return {};
     }
 };
 

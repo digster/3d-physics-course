@@ -13,12 +13,12 @@
   <h1>Resting Contact &amp; Sleeping</h1>
   <p class="lead">A box sitting on the ground looks like it's doing nothing. In fact it's
   being held up, every single frame, by a fresh volley of impulses fighting gravity. This
-  final chapter makes that quiet — and then stops doing the work entirely once a body has
+  chapter makes that quiet — and then stops doing the work entirely once a body has
   clearly gone still, so a pile of hundreds can rest for free.</p>
 
   <h2>Goal</h2>
-  <p>Understand resting contact, and add sleeping (with a nod to islands) so settled bodies
-  cost nothing and stop their last jitter. Engine: <code>physics/world.hpp</code>. Demo:
+  <p>Understand resting contact, then add sleeping and islands, so that settled bodies cost next
+  to nothing. Engine: <code>physics/world.hpp</code>. Demo:
   <code>chapters/18-resting/main.cpp</code>.</p>
 
   <h2>Resting contact is not "no contact"</h2>
@@ -41,10 +41,13 @@
   Together they trade a sliver of visible overlap for a lot of stillness.</p>
 
   <h2>Sleeping: stop simulating what isn't moving</h2>
-  <p>Even calmed, a settled body keeps consuming solver time forever. The fix is simple and
-  powerful: if a body's linear and angular speeds stay below small thresholds for long
-  enough, put it to <strong>sleep</strong> — skip integrating and solving it until something
-  wakes it. A settled pile then costs almost nothing, and its final micro-motion vanishes.</p>
+  <p>A settled pile looks finished, but the solver doesn't know that. It goes on computing, 120
+  times a second, the exact set of impulses that changes nothing. The fix is simple and powerful:
+  if a body's linear and angular speeds stay below small thresholds for long enough, put it to
+  <strong>sleep</strong> — skip integrating and solving it until something wakes it.</p>
+  <p>How much does it save? With 200 boxes at rest, one step of our engine takes about 1.1 ms with
+  everyone awake and 0.2 ms with everyone asleep. In a game, most of the world is at rest most of
+  the time, so this one trick often decides how big the world can be.</p>
 
   <figure class="diagram">
     <svg viewBox="0 0 560 140" role="img" aria-label="Sleeping state machine">
@@ -69,40 +72,108 @@
     <span class="label">Why touching bodies share a fate</span>
     A body resting on a sleeping one must not sink through it, and a whole stack should nod
     off — and later wake — as a unit. Bodies connected by contacts form an <strong>island</strong>.
-    Our rule is simple: a body in contact with an awake body is kept awake, so waking one
-    member ripples through the island over the next few frames. (A production engine groups
-    islands explicitly with union-find; the contact-propagation version is enough here.)
+    An island is always awake or asleep as a whole, never half and half.
   </div>
 
-  <p>The check is just a speed test with a timer:</p>
-  <pre><code class="cpp">const Real lin = length(rbs[i].linearVelocity);
-const Real ang = length(rbs[i].angularVelocity());
-if (lin &lt; linearSleepSpeed &amp;&amp; ang &lt; angularSleepSpeed) {
-    sleepTimer[i] += dt;
-    if (sleepTimer[i] &gt; timeToSleep) {           // still for long enough → sleep
-        awake[i] = 0;
-        rbs[i].linearVelocity = {}; rbs[i].angularMomentum = {};   // freeze it cleanly
+  <h3>Finding the islands</h3>
+  <p>We have a list of touching pairs and want groups. There is a lovely little algorithm for
+  exactly that, called <strong>union-find</strong>. Imagine everyone at a party holding a sign with
+  one other person's name on it, meaning “ask them who our group leader is”. Leaders hold their own
+  name. To find your leader, follow the signs until you reach someone holding their own:</p>
+  <pre><code class="cpp">int World::findIsland(int i) {
+    while (island_[i] != i) {
+        island_[i] = island_[island_[i]];
+        i = island_[i];
     }
-} else { sleepTimer[i] = 0; awake[i] = 1; }        // moving → stay/return awake</code></pre>
+    return i;
+}</code></pre>
+  <p>(The middle line is a shortcut. While passing through, point your sign at your sign-holder's
+  sign-holder. Chains get shorter every time anyone walks them.) Joining two groups takes one line:
+  the leader of the first starts holding the name of the leader of the second.</p>
+  <pre><code class="cpp">void World::joinIslands(int a, int b) {
+    if (a &lt; 0 || b &lt; 0 || rbs[a].isStatic() || rbs[b].isStatic()) return;
+    island_[findIsland(a)] = findIsland(b);
+}</code></pre>
+  <p>Notice who is <em>not</em> allowed in: static bodies. Every pile in the scene stands on the same
+  floor. If the floor could join a group, the whole world would be one island, and one rolling ball
+  would keep all of it awake.</p>
+
+  <h3>Falling asleep</h3>
+  <p>Each body keeps a timer of how long it has been nearly still. But the island decides, and it
+  goes by its most restless member:</p>
+  <pre><code class="cpp">const bool still = length(rbs[i].linearVelocity) &lt; linearSleepSpeed &amp;&amp;
+                   length(rbs[i].angularVelocity()) &lt; angularSleepSpeed;
+sleepTimer[i] = still ? sleepTimer[i] + dt : 0;
+Real&amp; shortest = islandRest[findIsland(i)];
+shortest = std::min(shortest, sleepTimer[i]);</code></pre>
+  <p>When the shortest timer in an island passes 0.6 seconds, everybody in it goes to sleep together.
+  Why wait at all? Because a ball at the very top of its flight is also perfectly still, for an
+  instant.</p>
+
+  <h3>Waking up</h3>
+  <p>There are two alarm clocks. The first is obvious: something awake joins the island. A ball lands
+  on the pile, its group now contains an awake body, and the whole group wakes.</p>
+  <p>The second is easy to forget, and we did:</p>
+  <div class="callout warn">
+    <span class="label">A bug we shipped: the floating box</span>
+    <p>Put one box on another, let both fall asleep, and pull the lower one away. The upper box
+    should fall. Ours stayed exactly where it was, hanging in mid-air. It was asleep, and nothing had
+    touched it. In fact the trouble was that something had <em>stopped</em> touching it.</p>
+    <p>So each step we also compare the list of touching pairs with the previous step's list. If a
+    pair has disappeared, both of its bodies wake up and feel gravity again:</p>
+    <pre><code class="cpp">std::set_difference(prevTouching_.begin(), prevTouching_.end(),
+                    touching_.begin(), touching_.end(), std::back_inserter(lost));
+for (uint64_t key : lost) { wakeNow(keyLow(key)); wakeNow(keyHigh(key)); }</code></pre>
+    <p>This is why we still <em>detect</em> contacts inside a sleeping pile, even though we don't
+    solve them. It's also why the asleep pile costs 0.2 ms rather than nothing at all.</p>
+  </div>
+  <p>There is a third case the engine can't notice by itself. If <em>your</em> code sets the velocity
+  of a sleeping body, nothing happens, because sleeping bodies don't move. Call
+  <code>world.wake(i)</code> first.</p>
+
+  <h2>The ball that wouldn't stop</h2>
+  <p>With all that in place we ran the demo, and the pile still wouldn't sleep. The culprit was a
+  single ball, creeping along at 5 cm a second. As far as the engine was concerned, it would creep
+  forever.</p>
+  <p>It's a good puzzle, because we <em>have</em> friction. But friction opposes <em>sliding</em>, and
+  a ball that rolls doesn't slide: at the spot where it meets the floor, its surface is standing still.
+  So friction finds nothing to do. Real balls stop because they aren't perfectly round where they
+  touch. They flatten slightly, and the floor pushes back a little ahead of the centre, which acts
+  like a brake on the turning.</p>
+  <p>This is <strong>rolling resistance</strong>, and the solver treats it as one more kind of
+  friction. Work out the twist that would stop the roll completely, then allow only so much of it,
+  in proportion to how hard the ball presses down:</p>
+  <pre><code class="cpp">const Vec3 spin = c.invIA * A.angularMomentum - c.invIB * B.angularMomentum;
+const Vec3 old = c.rollingImpulse;
+Vec3 total = old - c.rollingMass * spin;
+const Real limit = c.rollingFriction * c.normalImpulse;
+const Real size = length(total);
+if (size &gt; limit) total = total * (limit / size);</code></pre>
+  <p>Put it next to Chapter 17's friction cone and you'll see the same three moves: ask, clamp,
+  apply. The coefficient is a length, 1 cm here, telling how far ahead of centre the floor pushes. A
+  ball of radius 0.5 m rolling at 1 m/s now stops after about 3.6 m, and the pile is asleep a few
+  seconds after the last body lands.</p>
 
   <h2>The whole engine, in one step</h2>
   <p>With this, <code>World::step</code> is the entire course in six lines: gravity,
-  broadphase (Ch 12), narrowphase (Ch 13–15), warm-started impulse solve (Ch 16–17),
-  integrate positions (Ch 11), and sleep. Everything you've built, running together.</p>
+  broadphase (Ch 12), narrowphase and islands (Ch 13–15 and this page), warm-started impulse solve
+  (Ch 16–17), integrate positions (Ch 11), and sleep. Everything you've built, running together.</p>
 
   <h2>Run it</h2>
   <pre><code class="cpp">./build/bin/ch18_resting        # 1 pile settles &amp; sleeps · 2 drop re-wakes · 3 sleeping OFF</code></pre>
   <p>Bodies rain into a bin. Awake ones glow amber; as they settle they turn dim blue and
-  the HUD's awake-count falls toward zero. In scene <kbd>2</kbd>, a fresh body dropped onto
-  the sleeping pile wakes just the island it lands on.</p>
+  the HUD's awake-count falls to zero. In scene <kbd>2</kbd>, the demo waits until everyone is
+  asleep, then drops one more body. It wakes just the island it lands on.</p>
 
   <h2>Experiments</h2>
   <ul>
-    <li>Press <kbd>S</kbd> (or use scene <kbd>3</kbd>) to disable sleeping. The settled pile
-      never fully stops — a permanent, faint shimmer of micro-jitter. Turn it back on and
-      the pile goes truly still. That shimmer is the cost sleeping removes.</li>
-    <li>In scene <kbd>2</kbd>, watch which bodies re-wake when a new one lands: only the ones
-      it touches, and their neighbours a frame later — the island waking up.</li>
+    <li>Let scene <kbd>1</kbd> fall asleep and read “contacts solved” in the HUD: zero. Press
+      <kbd>S</kbd> to switch sleeping off. Nothing moves, and the count jumps to about a hundred.
+      All that work, every step, to keep things exactly as they are.</li>
+    <li>In scene <kbd>2</kbd>, watch which bodies turn amber when a new one lands. Bodies elsewhere on
+      the same floor stay blue: they're a different island.</li>
+    <li>In <code>physics/collider.hpp</code>, set the spheres' <code>rollingFriction</code> to 0 and run
+      scene <kbd>1</kbd> again. Can you spot the ball that keeps everyone up?</li>
   </ul>
 
   <h2>Takeaways</h2>
@@ -111,8 +182,10 @@ if (lin &lt; linearSleepSpeed &amp;&amp; ang &lt; angularSleepSpeed) {
       impulses, kept smooth by warm starting.</li>
     <li><strong>Slop</strong> and a gentle Baumgarte factor trade a little overlap for a lot
       of stillness.</li>
-    <li><strong>Sleeping</strong> skips still bodies entirely; contact keeps an
-      <strong>island</strong> awake and asleep together.</li>
+    <li><strong>Sleeping</strong> skips the solving of still bodies, by whole
+      <strong>islands</strong>. It saves work; it isn't there to hide jitter.</li>
+    <li>Wake an island when something awake touches it <em>and</em> when a contact disappears.</li>
+    <li>Rolling needs its own resistance, because friction only opposes sliding.</li>
   </ul>
 
   <div class="callout intuition">

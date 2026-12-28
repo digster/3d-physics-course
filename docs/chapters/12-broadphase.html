@@ -94,10 +94,111 @@
     <figcaption>Only bodies sharing a cell become candidate pairs.</figcaption>
   </figure>
 
+  <h2>Implementation</h2>
+  <h3>The overlap test</h3>
+  <p>Everything rests on this one function. Two intervals on a line overlap when each one starts
+  before the other ends. Ask that question on x, y and z, and require all three:</p>
+  <pre><code class="cpp">bool overlaps(const AABB&amp; o, Real margin = 0) const {
+    return (min.x - margin &lt;= o.max.x &amp;&amp; max.x + margin &gt;= o.min.x) &amp;&amp;
+           (min.y - margin &lt;= o.max.y &amp;&amp; max.y + margin &gt;= o.min.y) &amp;&amp;
+           (min.z - margin &lt;= o.max.z &amp;&amp; max.z + margin &gt;= o.min.z);
+}</code></pre>
+  <p>Six comparisons at worst, and usually fewer: <code>&amp;&amp;</code> stops at the first
+  “no”.</p>
+
+  <h3>Wrapping a rotated box</h3>
+  <p>A sphere’s AABB is easy: centre plus and minus the radius. A box that has turned pokes out
+  further than its own half-widths, so we have to ask how far it reaches along each world axis.
+  Take each of the box’s three edges, see how much of it leans along that axis, and add up the
+  leanings:</p>
+  <pre><code class="cpp">for (int axis = 0; axis &lt; 3; ++axis) {
+    worldHalf[axis] = std::fabs(R.at(axis, 0)) * halfExtents.x +
+                      std::fabs(R.at(axis, 1)) * halfExtents.y +
+                      std::fabs(R.at(axis, 2)) * halfExtents.z;
+}</code></pre>
+  <p><code>R</code> is the box’s rotation matrix; its columns are the box’s own axes, seen from
+  the world. We take absolute values because reaching left counts as much as reaching right.</p>
+  <div class="callout math">
+    <span class="label">Worked example</span>
+    A box with half-widths of 1, turned 45° about z. Its x-axis now points along
+    <code>(0.707, 0.707, 0)</code> and its y-axis along <code>(−0.707, 0.707, 0)</code>. Along
+    the world’s x we get <code>0.707 · 1 + 0.707 · 1 + 0 · 1 = 1.414</code>. That is
+    <math><msqrt><mn>2</mn></msqrt></math>, exactly how far the corner of a square sticks out
+    when you stand it on its tip.
+  </div>
+
+  <h3>Sweep-and-prune</h3>
+  <p>Here is the whole method. <code>order</code> lists the boxes from left to right by where
+  they start:</p>
+  <pre><code class="cpp">for (int oi = 0; oi &lt; n; ++oi) {
+    const int cur = order[oi];
+    const Real curMinX = boxes[cur].min.x - margin;
+    // Retire actives whose x-span ends before the current box begins.
+    active.erase(std::remove_if(active.begin(), active.end(),
+                 [&amp;](int a) { return boxes[a].max.x + margin &lt; curMinX; }),
+                 active.end());
+    // Everything still active overlaps in x; check the full AABB.
+    for (int a : active)
+        if (boxes[a].overlaps(boxes[cur], margin))
+            pairs.push_back(ordered(a, cur));
+    active.push_back(cur);
+}</code></pre>
+  <p>(<code>erase(remove_if(…))</code> is the C++ idiom for “drop every element that matches”.)
+  Walk it through with the four bars in the picture above. Call them A, B, C and D, from left to
+  right:</p>
+  <div class="table-scroll">
+  <table>
+    <tr><th>Box arriving</th><th>Retired</th><th>Compared against</th><th>Active afterwards</th></tr>
+    <tr><td>A (60–180)</td><td>–</td><td>nobody</td><td>A</td></tr>
+    <tr><td>B (120–250)</td><td>–</td><td>A</td><td>A, B</td></tr>
+    <tr><td>C (300–420)</td><td>A and B, both ended</td><td>nobody</td><td>C</td></tr>
+    <tr><td>D (470–580)</td><td>C</td><td>nobody</td><td>D</td></tr>
+  </table>
+  </div>
+  <p>One comparison instead of the six that brute force would make. With hundreds of bodies
+  spread around a room, the gap becomes enormous.</p>
+
+  <h3>The uniform grid</h3>
+  <p>A cell’s index is just the coordinate divided by the cell size, rounded down. We file each
+  box under every cell it covers, then compare only within a cell:</p>
+  <pre><code class="cpp">for (int x = x0; x &lt;= x1; ++x)
+    for (int y = y0; y &lt;= y1; ++y)
+        for (int z = z0; z &lt;= z1; ++z)
+            grid[{x, y, z}].push_back(i);</code></pre>
+  <p>Two boxes that share <em>several</em> cells get reported several times, so we sort the list
+  at the end and drop the duplicates.</p>
+
+  <div class="callout warn">
+    <span class="label">A bug we shipped: the floor that ate the frame</span>
+    <p>Read that triple loop again and picture the biggest thing in almost every scene: the
+    floor. A 200 m floor in 2 m cells covers ten thousand of them, and we were filing it into
+    every single one, every step. On our test machine a floor 1 km across took 178 ms, which is
+    more than ten whole frames, to find pairs that brute force finds in a tenth of a
+    millisecond.</p>
+    <p>The fix is to notice when a box is too big for the grid and keep it on a separate short
+    list that is checked against everybody:</p>
+    <pre><code class="cpp">if (cells &gt; kMaxCellsPerBox) { oversized.push_back(i); continue; }</code></pre>
+    <p>The lesson is wider than grids. “Fast” always comes with a small print about the input,
+    and it pays to try the input you didn’t design for.</p>
+  </div>
+
+  <h3>Which one should you use?</h3>
+  <p>For 200 bodies and a floor, on that same machine: brute force 0.09 ms, grid 0.05 ms,
+  sweep-and-prune 0.02 ms. So at this size all three are fine, and the honest answer is
+  “whichever is simplest”. Our <code>World</code> (Chapter 16) uses sweep-and-prune because it
+  has nothing to tune: a grid wants to know how big your bodies are, and an engine can’t know
+  that in advance.</p>
+  <p>Sweep-and-prune has its own weak spot. It only looks along x, so in a tall tower, where
+  every box has the same x-span, everything stays active and it slides back toward brute force.
+  Larger engines use a <em>bounding-volume hierarchy</em> (a tree of boxes inside boxes), which
+  has no such blind spot and costs rather more code.</p>
+
   <h2>Same answer, far less work</h2>
   <p>The important guarantee: all three return the <em>same</em> set of candidate pairs — a
   faster method that disagreed with brute force would be a silent bug (the unit tests check
-  exactly this on a random cloud). The clever ones just reach that answer with a fraction of
+  exactly this on a random cloud, and with a huge floor added). They even return the pairs in
+  the same order, so you can swap one for another without changing a single bit of the
+  simulation. The clever ones just reach that answer with a fraction of
   the comparisons.</p>
 
   <h2>Run it</h2>
@@ -115,6 +216,8 @@
       wastes memory on empty cells; too large dumps everything into one cell and degrades back
       toward <math><mi>O</mi><mo>(</mo><msup><mi>N</mi><mn>2</mn></msup><mo>)</mo></math>. The
       sweet spot is roughly a typical body’s size.</li>
+    <li>Give sweep-and-prune its worst case: in <code>onReset</code>, set every body’s x to 0.
+      The result is still right, but now every box is active the whole time.</li>
   </ul>
 
   <h2>Takeaways</h2>

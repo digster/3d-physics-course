@@ -24,6 +24,8 @@
 #include "physics/particle.hpp"
 #include "physics/constraint.hpp"
 
+#include <cmath>
+#include <string>
 #include <vector>
 
 using namespace p3d;
@@ -140,6 +142,15 @@ struct ClothDemo : App {
         return {"1 flag (pole on left)   2 curtain (top edge)   3 corners + gusts",
                 "structural + shear + bend links = a stable sheet",
                 "W wireframe shows the weave"};
+    }
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        for (const DistanceConstraint& c : constraints) {
+            const Real len = distance(particles[c.a].position, particles[c.b].position);
+            if (!(len < c.restLength * 1.5f)) return "the cloth tore itself apart";
+        }
+        return {};
     }
 };
 

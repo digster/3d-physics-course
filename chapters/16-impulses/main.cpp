@@ -22,6 +22,8 @@
 #include "common/render/debug_draw.hpp"
 #include "physics/world.hpp"
 
+#include <cmath>
+#include <string>
 #include <vector>
 
 using namespace p3d;
@@ -30,7 +32,6 @@ struct ImpulsesDemo : App {
     World world;
     Mesh ball = mesh::sphere(1.0f, 12, 16);
     Mesh cube = mesh::box({1, 1, 1});
-    Mesh slab = mesh::box({1, 1, 1});
 
     ImpulsesDemo() {
         camera.target   = {0, 1.5f, 0};
@@ -84,25 +85,33 @@ struct ImpulsesDemo : App {
 
     void fixedUpdate(Real dt) override { world.step(dt); }
 
-    void drawBody(Renderer3D& r, int i, const Color& col) {
-        const RigidBody& b = world.rbs[i];
+    void drawBody(Renderer3D& r, int i, const Color& col, Real alpha) {
         const Collider& c = world.colliders[i];
-        const Mat4 m = translation(b.position) * toMat4(b.orientation);
+        const Mat4 m = world.renderTransform(i, alpha);   // blended between physics steps
         if (c.type == Collider::Type::Sphere)
             r.drawMesh(ball, m * scaling(Vec3(c.radius)), col);
         else
             r.drawMesh(cube, m * scaling(c.half), col);
     }
 
-    void render(Renderer3D& r, Real) override {
+    void render(Renderer3D& r, Real alpha) override {
         debug::grid(r, 8, 16);
         const int n = static_cast<int>(world.rbs.size());
         for (int i = 0; i < n; ++i) {
-            if (world.rbs[i].isStatic()) { drawBody(r, i, Color::bytes(52, 58, 72)); continue; }
+            if (world.rbs[i].isStatic()) {
+                // Body 0 is the floor. The bin's walls are drawn as outlines: solid
+                // ones would stand between the camera and the balls.
+                if (i == 0) drawBody(r, i, Color::bytes(52, 58, 72), alpha);
+                else {
+                    const AABB box = world.colliders[i].aabb(world.rbs[i].position, world.rbs[i].orientation);
+                    debug::aabb(r, box.min, box.max, Color::bytes(90, 98, 120));
+                }
+                continue;
+            }
             // In the restitution row, tint by bounciness (dim=dead, bright=bouncy).
             Color col = palette::sky;
             if (sceneVariant() == 1) col = lerp3(palette::slate, palette::teal, world.colliders[i].restitution);
-            drawBody(r, i, col);
+            drawBody(r, i, col, alpha);
         }
     }
 
@@ -113,6 +122,18 @@ struct ImpulsesDemo : App {
     std::vector<std::string> hudLines() const override {
         return {"1 restitution row (0 / 0.3 / 0.6 / 0.9)   2 bouncy bin   3 boxes",
                 "restitution = bounciness: fraction of speed returned on impact"};
+    }
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        for (const RigidBody& b : world.rbs) {
+            if (!isFinite(b.position)) return "a body's position is not a number";
+            if (b.isStatic()) continue;
+            if (b.position.y < 0) return "a body fell through the floor";
+            if (sceneVariant() == 2 && (std::fabs(b.position.x) > 6 || std::fabs(b.position.z) > 6))
+                return "a ball escaped the bin";
+        }
+        return {};
     }
 };
 

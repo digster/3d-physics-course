@@ -15,6 +15,9 @@
 
 #include "scalar.hpp"
 #include "vec3.hpp"
+#include <algorithm>   // std::max
+#include <cmath>
+#include <limits>
 
 namespace p3d {
 
@@ -91,9 +94,26 @@ inline constexpr Mat3 transpose(const Mat3& m) {
 }
 
 // General 3x3 inverse via cofactors / determinant. We need it to turn an
-// inertia tensor I into its inverse I⁻¹ (used constantly: ω = I⁻¹ L). Returns
-// the identity if the matrix is singular.
-inline Mat3 inverse(const Mat3& m) {
+// inertia tensor I into its inverse I⁻¹ (used constantly: ω = I⁻¹ L), and to
+// invert a joint's effective-mass matrix.
+//
+// The subtle part is deciding when a matrix has NO inverse. The textbook test is
+// "determinant is zero", and in floats it is tempting to write that as
+// "determinant is smaller than some epsilon". That is wrong, because the
+// determinant is a VOLUME: shrink the entries 10x and it shrinks 1000x. A 20 cm,
+// 1 kg box has a perfectly good inertia tensor whose determinant is 0.0000003.
+// So we first rescale the matrix until its largest entry is 1. After that the
+// determinant only measures SHAPE (how flattened the matrix is), and comparing it
+// with float precision is meaningful.
+//
+// Returns the zero matrix if there is no inverse. Zero is the harmless answer for
+// physics: a zero inverse mass or inertia means "does not respond".
+inline Mat3 inverse(const Mat3& in) {
+    Real largest = 0;
+    for (Real v : in.e) largest = std::max(largest, std::fabs(v));
+    if (!(largest > 0) || !std::isfinite(largest)) return Mat3{};
+    const Mat3 m = in * (Real(1) / largest);
+
     const Real a = m.at(0,0), b = m.at(0,1), c = m.at(0,2);
     const Real d = m.at(1,0), e = m.at(1,1), f = m.at(1,2);
     const Real g = m.at(2,0), h = m.at(2,1), i = m.at(2,2);
@@ -102,8 +122,10 @@ inline Mat3 inverse(const Mat3& m) {
     const Real B = -(d*i - f*g);
     const Real C =  (d*h - e*g);
     const Real det = a*A + b*B + c*C;
-    if (std::fabs(det) < kEpsilon) return Mat3::identity();
-    const Real inv = Real(1) / det;
+    if (std::fabs(det) < std::numeric_limits<Real>::epsilon()) return Mat3{};
+
+    // Undo the rescale too: (m · largest)⁻¹ = m⁻¹ / largest.
+    const Real inv = Real(1) / (det * largest);
 
     Mat3 r;
     r.at(0,0) = A * inv;             r.at(0,1) = -(b*i - c*h) * inv; r.at(0,2) =  (b*f - c*e) * inv;

@@ -22,6 +22,8 @@
 #include "physics/particle.hpp"
 #include "physics/constraint.hpp"
 
+#include <cstdio>
+#include <string>
 #include <vector>
 
 using namespace p3d;
@@ -117,6 +119,15 @@ struct RopesDemo : App {
         std::snprintf(buf, sizeof(buf), "iterations=%d  ([ / ] to change) -> higher = stiffer", iterations);
         return {"1 rope   2 necklace (pinned both ends)   3 rope + heavy weight",
                 buf, "red = pinned (immovable)"};
+    }
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        for (const DistanceConstraint& c : constraints) {
+            const Real len = distance(particles[c.a].position, particles[c.b].position);
+            if (!(len < c.restLength * 1.25f)) return "the rope stretched too far";
+        }
+        return {};
     }
 };
 

@@ -4,6 +4,7 @@
 #include "debug_draw.hpp"
 
 #include "../math/mat4.hpp"
+#include <algorithm>
 #include <cmath>
 
 namespace p3d::debug {

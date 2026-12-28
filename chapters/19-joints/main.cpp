@@ -27,6 +27,7 @@
 #include "physics/world.hpp"
 
 #include <memory>
+#include <string>
 #include <vector>
 
 using namespace p3d;
@@ -113,7 +114,7 @@ struct JointsDemo : App {
 
     void fixedUpdate(Real dt) override { world.step(dt); }
 
-    void render(Renderer3D& r, Real) override {
+    void render(Renderer3D& r, Real alpha) override {
         debug::grid(r, 8, 16);
         const int n = static_cast<int>(world.rbs.size());
         for (int i = 0; i < n; ++i) {
@@ -121,7 +122,7 @@ struct JointsDemo : App {
             const Collider& c = world.colliders[i];
             const Color col = b.isStatic() ? Color::bytes(52, 58, 72)
                             : (sceneVariant() == 3 ? palette::amber : palette::teal);
-            const Mat4 m = translation(b.position) * toMat4(b.orientation);
+            const Mat4 m = world.renderTransform(i, alpha);
             if (c.type == Collider::Type::Sphere) r.drawMesh(ball, m * scaling(Vec3(c.radius)), col);
             else                                  r.drawMesh(cube, m * scaling(c.half), col);
         }
@@ -130,6 +131,14 @@ struct JointsDemo : App {
     std::vector<std::string> hudLines() const override {
         return {"1 hanging chain   2 hinged trapdoor + box   3 ragdoll",
                 "joints = two-sided constraints (they push AND pull)"};
+    }
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        for (const RigidBody& b : world.rbs) if (!isFinite(b.position)) return "a body's position is not a number";
+        for (const auto& j : world.joints)
+            if (!(j->positionError(world.rbs) < 0.05f)) return "a joint came apart";
+        return {};
     }
 };
 

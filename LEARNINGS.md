@@ -21,6 +21,16 @@ Hard-won, project-specific gotchas. Read before you trip over the same wire.
   fallback pins the real git tag `release-3.4.8`. Don’t assume the brew string is
   a formula revision.
 
+- **Headless SDL: use the `dummy` video driver, not `offscreen`.** On macOS
+  `offscreen` fails to create a window ("Could not initialize OpenGL / GLES library").
+  `dummy` plus the software renderer works everywhere and gives the same pixels.
+
+- **Include what you use.** GCC and Clang pull in `<algorithm>` through other headers;
+  MSVC doesn't. Only the Windows CI job catches a missing one.
+
+- **Sanitizer flags belong on `project_warnings`, not in `add_compile_options`.** The
+  latter also instruments the SDL we fetch, and Clang then refuses to link it.
+
 ## Physics
 
 - **Free rotation leaks energy with a naive quaternion step.** Integrating
@@ -43,6 +53,13 @@ Hard-won, project-specific gotchas. Read before you trip over the same wire.
 - **`inertia::box` takes half-extents** (to match `mesh::box`), so the moment
   formula collapses to `m/3·(h_i² + h_j²)`, not the textbook `m/12·(s_i² + s_j²)`
   with full side lengths `s = 2h`. Easy to be off by 4× if you mix them.
+
+- **Never test a determinant against an absolute epsilon.** It scales with the cube
+  of the entries, so `det < 1e-6 → singular` silently gave a 20 cm, 1 kg box the
+  identity as its inverse inertia (150× too hard to spin) and blew up joints on
+  1000 kg bodies. `inverse(Mat3)` now rescales to a largest entry of 1 first, and
+  returns the zero matrix (not the identity) when there is no inverse. The same
+  trap applies to any "is it basically zero?" test on a quantity with units.
 
 - **EPA diverges if the polytope winding is inconsistent.** Two bugs, one symptom
   (hundreds of faces, never converging): (1) the *initial tetrahedron* face set
@@ -81,16 +98,34 @@ Hard-won, project-specific gotchas. Read before you trip over the same wire.
   undo a previous over-push); only the running total must stay ≥ 0. Clamp
   `normalImpulse` (the accumulator) and recover the applied delta from the change.
 
-- **Burst-spawning overlapping bodies explodes the solver.** Dropping N bodies at
-  once at random positions creates deep initial penetration; the position
-  correction then launches them apart violently (out of the bin, in Ch 18). Spawn
-  ONE body every few frames instead so nothing starts deeply overlapped.
+- **Spawning overlapping bodies explodes the solver.** Deep initial penetration is
+  corrected by launching the bodies apart. Spawning one at a time is NOT enough:
+  0.12 s after a drop, the last body has fallen only 7 cm, and Ch 18 kept throwing
+  2–5 bodies out of its bin. Check that the spot is clear before adding a body.
 
-- **Basic sequential impulse drifts on tall stacks without sleeping.** A 5+ box
-  tower with sleeping disabled slowly creeps/topples over many seconds (no block
-  solver, per-axis friction, Baumgarte drift). Real engines lean on **sleeping +
-  warm starting** to freeze settled piles — which is the whole point of Ch 18. Test
-  stacks with sleeping ON.
+- **A rolling ball never stops by itself.** Sliding friction acts only on slip, and
+  pure rolling has none. One ball creeping at 5 cm/s kept a whole 40-body island
+  awake for 15 s. `Collider::rollingFriction` (a length, 1 cm for spheres) fixes it;
+  it is solved like friction, clamped to `coefficient · normal impulse`.
+
+- **Moving a body from outside needs care when it may be asleep.** Setting a velocity
+  on a sleeper does nothing until it is awake: call `World::wake(i)`.
+
+- **A toppling tower was a SAT tie-break, not the solver.** (Corrects an earlier
+  entry here that blamed "basic sequential impulse" and prescribed sleeping.) For
+  boxes resting flat on each other, several edge×edge axes point almost exactly
+  along the face normal. Picking the winner with a plain `overlap < minOverlap` let
+  rounding noise choose an edge, so a 4-point manifold flickered to 1 point and
+  5+ box towers fell in ~4 s. Fix: a different axis family must win by a clear
+  margin (`clearlyShallower` in `physics/sat.cpp`). Ten boxes now stand on 12
+  warm-started iterations with sleeping OFF. **Test stacks with sleeping off**, and
+  when a stack misbehaves, print the contact count per pair before touching the
+  solver.
+
+- **Clamp edge–edge closest points to the edges.** The closest points of two
+  infinite lines run off to infinity as the lines approach parallel. Unclamped, the
+  contact point becomes an enormous lever arm and a gentle landing multiplied its
+  energy 9×. See `edgeContactPoint` in `physics/sat.cpp`.
 
 - **Jointed bodies must NOT collide with each other.** A hinge's door and frame
   colliders overlap at the pivot; if the contact solver acts on that overlap it
@@ -123,20 +158,39 @@ Hard-won, project-specific gotchas. Read before you trip over the same wire.
   or the cube pancakes and won't hold its shape. Same lesson as cloth's shear links,
   one dimension up.
 
+- **A contact's `penetration` is stale the moment you move the bodies.** Ch 13 applied
+  the same contact list four times per step, separating the balls 4× too far, so they
+  floated apart. Detect again before each pass, and push a multi-point manifold apart
+  once (by its deepest point), not once per point.
+
+- **Separating bodies is not enough; cancel their approach speed too.** Ch 14's
+  resting boxes kept accelerating "through" their support until one step carried them
+  deep inside and SAT ejected them sideways.
+
 ## Rendering (software pipeline)
 
 - **Winding drives everything.** Mesh triangles are wound counter-clockwise as
   seen from outside (`common/render/mesh.cpp`). Both the flat-shading normal
   (`cross(w1-w0, w2-w0)` points outward) and the view-space backface test depend
   on it. If a new primitive renders "inside-out" or unlit, check its winding first.
+  An inside-out **convex** shape is easy to miss: its silhouette is right and only
+  the shading is wrong (lit from below). Every ball in the course shipped that way.
+  `tests/test_render.cpp` now checks each generator; add new ones there.
 
 - **Backface cull test is view-space, not screen-space.** We cull when
   `dot(viewNormal, centroid) >= 0`. Doing it in view space (before the y-flip of
   the viewport transform) avoids sign confusion from the screen mapping.
 
-- **Painter’s algorithm limits.** Interpenetrating triangles can sort wrong for a
-  frame — accepted on purpose (penetration is what the solver fixes). If you see
-  z-fighting flicker, it’s the sort, not a bug; `W` wireframe helps read it.
+- **Painter’s algorithm limits.** Two kinds. Interpenetrating triangles can sort
+  wrong for a frame: accepted on purpose (penetration is what the solver fixes).
+  Triangles much bigger than the bodies also sort wrong, and that one is NOT
+  harmless: an unsplit floor hid nearly half the visible points of the boxes on it.
+  `drawMesh` splits them (`render/triangle_split.hpp`). If bodies go missing, count
+  them in the physics first; if they are all there, suspect the sort.
+
+- **Look at a demo after it has settled, not just at frame 40.** The hidden bodies,
+  the toppling tower and the runaway bin were all invisible in the first third of a
+  second, which is all the self-test used to capture.
 
 ## Docs / browser verification
 

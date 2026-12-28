@@ -68,6 +68,7 @@ Data flow for one frame:
     ▼
   view/camera space  ──► backface cull (skip triangles facing away)
     │                └─► flat shading (one lambert term from a face normal)
+    │  split big triangles       (so one depth per triangle is a fair summary)
     │  near-plane clip           (split triangles straddling the camera plane)
     ▼
   clip space  ── ÷ w ──►  NDC  ──► viewport transform ──► screen pixels
@@ -80,11 +81,15 @@ Data flow for one frame:
 **Key design decision — one global triangle buffer per frame.** `Renderer3D`
 accumulates triangles from *every* mesh into a single list, then sorts once in
 `end()`. If each mesh sorted and drew itself, objects could not correctly
-occlude one another. The trade-off is the painter's algorithm's known
-limitation: mutually interpenetrating triangles can sort wrong for a frame.
-For a physics tutorial that is acceptable — interpenetration is exactly the
-state the collision response is about to fix, and the `W` wireframe toggle makes
-overlaps legible.
+occlude one another. The painter's algorithm has two known limitations:
+
+- *Big triangles sort badly*, because each gets one average depth. A floor made of
+  two huge triangles would be painted over the bodies standing on it. `drawMesh`
+  therefore cuts any triangle with an edge over `kMaxSortEdge` (1 m) first; see
+  `render/triangle_split.hpp`.
+- *Interpenetrating triangles* can still sort wrong for a frame. That is acceptable
+  here: interpenetration is exactly the state the collision response is about to
+  fix, and the `W` wireframe toggle makes overlaps legible.
 
 ### The fixed-timestep loop (`app.*`)
 
@@ -94,12 +99,17 @@ rate, using the accumulator pattern (Glenn Fiedler's "Fix Your Timestep"):
 ```
   accumulator += frameTime (clamped, to survive a debugger pause)
   while accumulator >= dt:
-      previousState = currentState        # keep last two states…
-      fixedUpdate(dt)                      # …integrate one deterministic step
+      fixedUpdate(dt)                      # integrate one deterministic step
       accumulator -= dt
-  alpha = accumulator / dt                 # leftover fraction
-  render(alpha)                            # …and interpolate between them
+  alpha = accumulator / dt                 # leftover fraction of a step
+  render(alpha)                            # …lets a demo draw between two steps
 ```
+
+`App` only hands out `alpha`; using it is up to the demo, because only the demo knows
+what its state is. The `World`-based chapters (16–19) draw through
+`World::renderTransform(i, alpha)`, which keeps every body's previous pose and blends
+(lerp for position, slerp for orientation). Earlier chapters ignore `alpha` to stay
+short: at 120 Hz the difference is barely visible.
 
 Fixing `dt` matters here more than in most games: integrator stability and
 restitution/energy behavior depend on a constant step, and a constant step is
@@ -175,7 +185,7 @@ funnel from cheap-and-approximate to exact, all producing the same `Contact`.
 | `physics/contact.hpp` | `Contact` = point + normal + penetration. **Normal points B → A** (the push-A-out direction) — one convention, fixed everywhere | Ch 13 |
 | `physics/broadphase.hpp/.cpp` | candidate-pair finding: brute O(N²), sweep-and-prune, uniform grid (all return the same set — the tests check it) | Ch 12 |
 | `physics/narrowphase.hpp/.cpp` | exact contacts for sphere-sphere / sphere-plane / sphere-box / box-plane | Ch 13 |
-| `physics/sat.hpp/.cpp` | oriented box-box via the Separating-Axis Theorem (15 axes), with a face-clipping **manifold** (up to 4 points) | Ch 14 |
+| `physics/sat.hpp/.cpp` | oriented box-box via the Separating-Axis Theorem (15 axes), with a face-clipping **manifold** (4 points for flush faces, up to 8 when askew; 1 for crossing edges) | Ch 14 |
 | `physics/gjk.hpp/.cpp` | GJK intersection + EPA penetration for **any** convex vertex set, via support functions on the Minkowski difference | Ch 15 |
 
 **Design notes.**
@@ -184,6 +194,10 @@ funnel from cheap-and-approximate to exact, all producing the same `Contact`.
 - SAT gives a multi-point manifold (needed for stable stacking in Part V); GJK/EPA
   gives one contact but works for arbitrary convex shapes. They agree on the
   penetration depth for boxes (cross-checked in `tests/test_collision.cpp`).
+- **SAT prefers face contacts.** The 15 axes are searched as three families (A's
+  faces, B's faces, edge×edge) and a later family must be *clearly* shallower to
+  win. Without that margin, rounding noise turns resting face contacts into
+  one-point edge contacts and stacks fall over.
 - **EPA is winding-sensitive**: the starting tetrahedron's faces must be
   *consistently wound* and expansion must flip only the normal *vector*, never the
   vertex order, or the polytope diverges. See `LEARNINGS.md`.
@@ -198,7 +212,7 @@ The climax: contacts (IV) acting on rigid bodies (III) via an impulse solver.
 |------|----------------|---------------|
 | `physics/collider.hpp` | a shape (sphere/box) + material (restitution, friction) bound to a body; builds its AABB and inertia tensor | Ch 16 |
 | `physics/solver.hpp/.cpp` | the sequential-impulse solver: `ContactConstraint` (effective masses, tangent basis, bias), warm start, and one velocity pass (normal impulse clamped ≥0, friction clamped to the Coulomb cone) | Ch 16–17 |
-| `physics/world.hpp/.cpp` | **the whole engine assembled** — bodies + colliders + the full `step()`: gravity → broadphase → narrowphase dispatch → warm-started solve → integrate positions → sleeping, with a body-pair contact cache for warm starting | Ch 16–18 |
+| `physics/world.hpp/.cpp` | **the whole engine assembled** — bodies + colliders + the full `step()`: gravity → broadphase → narrowphase dispatch → islands → warm-started solve → integrate positions → sleeping, with a body-pair contact cache for warm starting | Ch 16–18 |
 
 `RigidBody` gained velocity-level operations for the solver: `applyImpulse`
 (linear + `r×J` angular), `velocityAtPoint`, and `integratePosition` (advance
@@ -214,10 +228,23 @@ using solved velocities; the orientation update was factored into
   rebounds higher than it fell (a bug we hit; see `LEARNINGS.md`).
 - **Warm starting** (re-applying last frame's per-contact impulses, matched by
   body pair + point proximity) is what makes stacks stable at ~10 iterations.
-- **Sleeping**: a body still for `timeToSleep` seconds is frozen and skipped;
-  bodies in contact keep each other awake, so an "island" sleeps/wakes together.
-  Basic sequential impulse drifts slowly on tall stacks without sleeping — which
-  is exactly why sleeping (Ch 18) matters.
+- **Sleeping works on islands.** `World` groups moving bodies joined by contacts or
+  joints with union-find; static bodies never link islands (every pile touches the
+  same floor). An island sleeps once its most restless member has been still for
+  `timeToSleep` seconds, and wakes whole when an awake body touches it or when any
+  member loses a contact. The second rule is why the narrowphase still runs on
+  sleepers: `World` compares this step's touching pairs with the last step's. Poke a
+  sleeping body from outside and you must call `World::wake(i)`.
+- **Broadphase**: `World` uses sweep-and-prune because it needs no cell size. All
+  three methods return the same pairs in the same order, so swapping them changes no
+  result. The grid files oversized boxes (a floor) on a separate list.
+- **Rolling resistance** is a third friction-like limit (after the two tangent
+  directions): an angular impulse opposing relative spin, clamped to
+  `rollingFriction · normalImpulse`. Spheres default to 1 cm, boxes to 0. Without it
+  a rolling ball never stops, and never lets its island sleep.
+- **Constraints carry their own inverse inertia** (`invIA`/`invIB`, filled in
+  `prepare`), because rebuilding `R·I⁻¹·Rᵀ` per velocity query dominated the solve.
+  Stacks do not depend on it: a ten-box tower stands with sleeping off (tested).
 
 ### Part VI — Constraints & Joints (implemented)
 
@@ -249,7 +276,7 @@ The finale, closing the loop back to Part II's position-based constraints.
 
 | File | Responsibility | Introduced in |
 |------|----------------|---------------|
-| `physics/softbody.hpp/.cpp` | `SoftBody`: a particle lattice + compliant distance springs; XPBD substepped `step()`; a cube builder (structural + shear + volume constraints); floor collision + friction; a surface mesh rebuilt each frame | Ch 20 |
+| `physics/softbody.hpp/.cpp` | `SoftBody`: a particle lattice + compliant distance springs; XPBD substepped `step()`; a cube builder (structural + shear + volume constraints); floor collision with substep-independent Coulomb friction; the outer skin as particle indices (`surface`), which the chapter turns into a drawable `Mesh` | Ch 20 |
 
 **Design notes.**
 - **XPBD** extends the Jakobsen constraint of Chapter 8 with a *compliance* α
@@ -260,7 +287,11 @@ The finale, closing the loop back to Part II's position-based constraints.
   `step()` runs ~12 substeps per frame.
 - A solid cube needs structural (edges) + shear (face diagonals) + **volume** (body
   diagonals) constraints, or it collapses flat. Reuses `Particle` (pos/prevPos/invMass)
-  from Part II and the `Mesh` struct for double-sided surface rendering.
+  from Part II. Drawing is the chapter's job: `physics/` includes nothing from
+  `common/render/`.
+- **Floor friction is capped at `μ · depth`** (the Coulomb cone in position form).
+  Removing a fixed fraction of the slide per substep, as this once did, brakes harder
+  the more substeps you take and breaks XPBD's main promise.
 
 ## The whole engine
 
@@ -306,8 +337,19 @@ directly. Conventions:
 
 ## Testing & verification
 
-- **Unit tests** (`tests/`, doctest + CTest) cover the math identities,
-  integrator energy behavior, and later the geometry/solver routines.
-- **`--selftest`** on every demo renders a few frames to an offscreen surface,
-  writes a BMP, and exits `0` — a fast smoke test that the whole pipeline links
-  and runs headlessly (used in CI and during development).
+- **Unit tests** (`tests/`, doctest) cover the math identities, integrator energy
+  behaviour, collision geometry, the solver, joints, soft bodies, and the SDL-free parts
+  of the renderer (`p3d_mesh`, `triangle_split.hpp`). They never link SDL, so
+  `-DPHYS3D_BUILD_DEMOS=OFF` builds and runs them on a machine without it.
+  `-DPHYS3D_SANITIZE=ON` adds AddressSanitizer and UBSan.
+- **Every demo is an integration test.** `--selftest` uses SDL's in-memory video driver
+  and software renderer (no screen, no GPU), simulates `--frames N` ticks, then calls the
+  chapter's `App::selfCheck()`, which returns an empty string or a sentence saying what
+  broke. `chapters/CMakeLists.txt` registers each scene with CTest (label `demo`), with
+  longer runs where trouble takes time to show. When you add a scene, give it a check
+  that would fail if the lesson stopped being true.
+- **The docs are checked too**: `tests/check_docs.mjs` (plain Node, no packages) verifies
+  links and anchors, that `docs.js` parses, that every chapter is in the sidebar and has a
+  demo, and that every page follows the shape in `CLAUDE.md`, implementation code included.
+- **CI** (`.github/workflows/ci.yml`) runs the engine under sanitizers, everything on
+  Linux/macOS/Windows, and uploads one screenshot per scene.

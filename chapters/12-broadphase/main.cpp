@@ -22,7 +22,9 @@
 #include "physics/aabb.hpp"
 #include "physics/broadphase.hpp"
 
+#include <cstdio>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace p3d;
@@ -45,6 +47,7 @@ struct BroadphaseDemo : App {
     std::string caption() const override { return "Ch12: Broadphase"; }
 
     void onReset() override {
+        rng.seed(2024);                    // same cloud after every reset
         pos.assign(kCount, {}); vel.assign(kCount, {}); radius.assign(kCount, 0.3f);
         std::uniform_real_distribution<Real> p(-kDomain, kDomain);
         std::uniform_real_distribution<Real> v(-2.5f, 2.5f);
@@ -119,6 +122,16 @@ struct BroadphaseDemo : App {
     }
 
     int lastCandidates_ = 0, lastBrute_ = 0;
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        std::vector<AABB> boxes(kCount);
+        for (int i = 0; i < kCount; ++i) boxes[i] = aabbOfSphere(pos[i], radius[i]);
+        const std::vector<BroadPair> brute = broadphaseBrute(boxes);
+        if (broadphaseGrid(boxes, 1.4f) != brute) return "the grid disagrees with brute force";
+        if (broadphaseSweep(boxes) != brute) return "sweep-and-prune disagrees with brute force";
+        return {};
+    }
 };
 
 int main(int argc, char** argv) { return BroadphaseDemo{}.run(argc, argv); }
