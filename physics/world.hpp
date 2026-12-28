@@ -105,7 +105,7 @@ private:
 
     // Warm-start cache: for each body pair, the impulses each contact point ended
     // with last frame, so we can re-apply them as a head start this frame.
-    struct Cached { Vec3 point; Real n, t1, t2; };
+    struct Cached { Vec3 point; Real n, t1, t2; Vec3 roll; };
     std::unordered_map<uint64_t, std::vector<Cached>> cache_;
 
     // Body pairs connected by a joint don't collide (a hinge's door and frame

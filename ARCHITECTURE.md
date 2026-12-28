@@ -238,6 +238,10 @@ using solved velocities; the orientation update was factored into
 - **Broadphase**: `World` uses sweep-and-prune because it needs no cell size. All
   three methods return the same pairs in the same order, so swapping them changes no
   result. The grid files oversized boxes (a floor) on a separate list.
+- **Rolling resistance** is a third friction-like limit (after the two tangent
+  directions): an angular impulse opposing relative spin, clamped to
+  `rollingFriction · normalImpulse`. Spheres default to 1 cm, boxes to 0. Without it
+  a rolling ball never stops, and never lets its island sleep.
 - **Constraints carry their own inverse inertia** (`invIA`/`invIB`, filled in
   `prepare`), because rebuilding `R·I⁻¹·Rᵀ` per velocity query dominated the solve.
   Stacks do not depend on it: a ten-box tower stands with sleeping off (tested).

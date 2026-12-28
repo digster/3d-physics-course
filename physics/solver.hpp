@@ -32,8 +32,10 @@ struct ContactConstraint {
     Real penetration{0};
     Real restitution{0};
     Real friction{0};
+    Real rollingFriction{0};    // metres; see collider.hpp
     // Persisted accumulated impulses (kept across frames for warm starting).
     Real normalImpulse{0}, tangent1Impulse{0}, tangent2Impulse{0};
+    Vec3 rollingImpulse{};      // an angular impulse, world space
 
     // --- Filled by prepare() ---------------------------------------------
     Vec3 rA{}, rB{};        // contact point relative to each centre of mass
@@ -45,6 +47,7 @@ struct ContactConstraint {
     // Bodies don't turn during the solve (only their velocities change), so we
     // work it out once per step and keep it here.
     Mat3 invIA{}, invIB{};
+    Mat3 rollingMass{};     // (I_A⁻¹ + I_B⁻¹)⁻¹: relative spin → the impulse that stops it
 };
 
 struct SolverConfig {
@@ -64,7 +67,8 @@ void prepareContacts(std::vector<ContactConstraint>& cs, std::vector<RigidBody>&
 void warmStartContacts(std::vector<ContactConstraint>& cs, std::vector<RigidBody>& bodies);
 
 // One velocity-solve pass: for each contact, fix the normal velocity (bounce),
-// then the two friction directions (clamped to the Coulomb cone). Call it
+// then the two friction directions (clamped to the Coulomb cone), then rolling
+// resistance (clamped the same way). Call it
 // `cfg.iterations` times.
 void solveVelocities(std::vector<ContactConstraint>& cs, std::vector<RigidBody>& bodies);
 

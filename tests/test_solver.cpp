@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <random>
+#include <utility>
 
 using namespace p3d;
 
@@ -240,4 +241,27 @@ TEST_CASE("Drawing blends between the last two steps") {
     // Added between steps: drawn where it is, not blended from nowhere.
     const int late = w.add(makeBody(bc, {7, 0, 0}, 1.0f), bc);
     CHECK(transformPoint(w.renderTransform(late, 0.0f), {0, 0, 0}).x == doctest::Approx(7.0f));
+}
+
+TEST_CASE("Rolling resistance stops a ball in the distance theory predicts") {
+    // A ball rolling without slipping at v. Rolling resistance is a torque of up to
+    // (coefficient x normal force) against the roll. Working it through for a solid
+    // ball (I = 2/5 m r^2) gives a deceleration of 5/7 * coefficient * g / r.
+    auto roll = [](Real coefficient, Real seconds) {
+        World w = floorWorld(0.0f, 0.8f);
+        w.sleepingEnabled = false;
+        Collider bc = Collider::sphere(0.5f, 0.0f, 0.8f);
+        bc.rollingFriction = coefficient;
+        const int ball = w.add(makeBody(bc, {-8, 0.5f, 0}, 1.0f), bc);
+        w.rbs[ball].linearVelocity = {1, 0, 0};
+        w.rbs[ball].setAngularVelocity({0, 0, -1.0f / 0.5f});   // rolling toward +x
+        for (int i = 0; i < int(seconds * 120); ++i) w.step(1.0f / 120.0f);
+        return std::pair<Real, Real>{w.rbs[ball].position.x + 8, w.rbs[ball].linearVelocity.x};
+    };
+    const Real expected = 1.0f / (2 * (5.0f / 7.0f) * 0.01f * 9.81f / 0.5f);   // v^2 / 2a, 3.6 m
+    const auto [distance, speed] = roll(0.01f, 12);
+    CHECK(distance == doctest::Approx(expected).epsilon(0.1));
+    CHECK(std::fabs(speed) < 0.01f);
+
+    CHECK(roll(0.0f, 12).second > 0.95f);       // without it, a ball rolls forever
 }

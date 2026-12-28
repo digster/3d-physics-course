@@ -162,6 +162,8 @@ void World::buildConstraints() {
         cc.point = f.point; cc.normal = f.normal; cc.penetration = f.penetration;
         cc.restitution = combineRestitution(colliders[f.a].restitution, colliders[f.b].restitution);
         cc.friction    = combineFriction(colliders[f.a].friction, colliders[f.b].friction);
+        cc.rollingFriction = combineRollingFriction(colliders[f.a].rollingFriction,
+                                                    colliders[f.b].rollingFriction);
         constraints_.push_back(cc);
     }
 }
@@ -184,6 +186,7 @@ void World::seedFromCache() {
             c.normalImpulse = match->n;
             c.tangent1Impulse = match->t1;
             c.tangent2Impulse = match->t2;
+            c.rollingImpulse = match->roll;
         }
     }
 }
@@ -199,7 +202,7 @@ void World::updateCache() {
     }
     for (const ContactConstraint& c : constraints_)
         next[pairKey(c.a, c.b)].push_back(
-            {c.point, c.normalImpulse, c.tangent1Impulse, c.tangent2Impulse});
+            {c.point, c.normalImpulse, c.tangent1Impulse, c.tangent2Impulse, c.rollingImpulse});
     cache_ = std::move(next);
 }
 

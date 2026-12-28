@@ -30,9 +30,16 @@ struct Collider {
     // friction = the Coulomb coefficient (0 = ice, ~1 = rubber).
     Real restitution{0.2f};
     Real friction{0.5f};
+    // Rolling resistance, as a LENGTH in metres. A real ball flattens a little where
+    // it touches, so the floor pushes back slightly ahead of centre; this is how far
+    // ahead. Bigger = stops sooner. Sliding friction can't do this job: a ball that
+    // rolls without slipping has no sliding to resist.
+    Real rollingFriction{0};
 
     static Collider sphere(Real r, Real rest = 0.2f, Real fric = 0.5f) {
-        Collider c; c.type = Type::Sphere; c.radius = r; c.restitution = rest; c.friction = fric; return c;
+        Collider c; c.type = Type::Sphere; c.radius = r; c.restitution = rest; c.friction = fric;
+        c.rollingFriction = 0.01f;      // about a firm rubber ball
+        return c;
     }
     static Collider box(const Vec3& h, Real rest = 0.2f, Real fric = 0.5f) {
         Collider c; c.type = Type::Box; c.half = h; c.restitution = rest; c.friction = fric; return c;
@@ -53,8 +60,10 @@ struct Collider {
 
 // How two materials combine at a contact. Restitution takes the max (any bouncy
 // surface makes the pair bounce); friction is the geometric mean (a common,
-// well-behaved choice). Both are conventions — engines differ.
+// well-behaved choice); rolling resistance takes the max (one squashy surface is
+// enough). All are conventions — engines differ.
 inline Real combineRestitution(Real a, Real b) { return std::max(a, b); }
 inline Real combineFriction(Real a, Real b)    { return std::sqrt(a * b); }
+inline Real combineRollingFriction(Real a, Real b) { return std::max(a, b); }
 
 }  // namespace p3d

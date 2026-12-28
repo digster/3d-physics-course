@@ -62,6 +62,8 @@ void prepareContacts(std::vector<ContactConstraint>& cs, std::vector<RigidBody>&
         c.t1Mass     = effectiveMass(A.invMass, B.invMass, c.invIA, c.invIB, c.rA, c.rB, c.t1);
         c.t2Mass     = effectiveMass(A.invMass, B.invMass, c.invIA, c.invIB, c.rA, c.rB, c.t2);
 
+        if (c.rollingFriction > 0) c.rollingMass = inverse(c.invIA + c.invIB);
+
         // Restitution: bounce back a fraction of the closing speed, but only if
         // the bodies are actually approaching fast enough — otherwise resting
         // contacts would jitter with tiny phantom bounces.
@@ -91,6 +93,8 @@ void warmStartContacts(std::vector<ContactConstraint>& cs, std::vector<RigidBody
                        c.t2 * c.tangent2Impulse;
         bodies[c.a].applyImpulse(P, c.point);
         bodies[c.b].applyImpulse(-P, c.point);
+        bodies[c.a].applyAngularImpulse(c.rollingImpulse);
+        bodies[c.b].applyAngularImpulse(-c.rollingImpulse);
     }
 }
 
@@ -129,6 +133,22 @@ void solveVelocities(std::vector<ContactConstraint>& cs, std::vector<RigidBody>&
         };
         solveFriction(c.t1, c.t1Mass, c.tangent1Impulse);
         solveFriction(c.t2, c.t2Mass, c.tangent2Impulse);
+
+        // --- Rolling resistance: oppose turning, clamped the same way ---------
+        // Ask for the twist that would stop the two bodies turning against each
+        // other, then allow at most (coefficient x normal impulse) of it. A slow
+        // ball is held still; a fast one only loses a little speed each step.
+        if (c.rollingFriction > 0) {
+            const Vec3 spin = c.invIA * A.angularMomentum - c.invIB * B.angularMomentum;
+            const Vec3 old = c.rollingImpulse;
+            Vec3 total = old - c.rollingMass * spin;
+            const Real limit = c.rollingFriction * c.normalImpulse;
+            const Real size = length(total);
+            if (size > limit) total = total * (limit / size);
+            c.rollingImpulse = total;
+            A.applyAngularImpulse(total - old);
+            B.applyAngularImpulse(old - total);
+        }
     }
 }
 

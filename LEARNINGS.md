@@ -88,10 +88,18 @@ Hard-won, project-specific gotchas. Read before you trip over the same wire.
   undo a previous over-push); only the running total must stay ≥ 0. Clamp
   `normalImpulse` (the accumulator) and recover the applied delta from the change.
 
-- **Burst-spawning overlapping bodies explodes the solver.** Dropping N bodies at
-  once at random positions creates deep initial penetration; the position
-  correction then launches them apart violently (out of the bin, in Ch 18). Spawn
-  ONE body every few frames instead so nothing starts deeply overlapped.
+- **Spawning overlapping bodies explodes the solver.** Deep initial penetration is
+  corrected by launching the bodies apart. Spawning one at a time is NOT enough:
+  0.12 s after a drop, the last body has fallen only 7 cm, and Ch 18 kept throwing
+  2–5 bodies out of its bin. Check that the spot is clear before adding a body.
+
+- **A rolling ball never stops by itself.** Sliding friction acts only on slip, and
+  pure rolling has none. One ball creeping at 5 cm/s kept a whole 40-body island
+  awake for 15 s. `Collider::rollingFriction` (a length, 1 cm for spheres) fixes it;
+  it is solved like friction, clamped to `coefficient · normal impulse`.
+
+- **Moving a body from outside needs care when it may be asleep.** Setting a velocity
+  on a sleeper does nothing until it is awake: call `World::wake(i)`.
 
 - **A toppling tower was a SAT tie-break, not the solver.** (Corrects an earlier
   entry here that blamed "basic sequential impulse" and prescribed sleeping.) For
