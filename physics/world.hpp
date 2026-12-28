@@ -70,12 +70,23 @@ public:
     // sleeping body does nothing until it is awake to feel it.
     void wake(int i) { awake[i] = 1; sleepTimer[i] = 0; }
 
+    // Where to DRAW body i. The app steps physics at a fixed 120 Hz but draws whenever
+    // the screen is ready, usually part-way between two steps. `alpha` says how far:
+    // 0 = the previous step, 1 = the current one. Blending the two poses hides the
+    // mismatch, which otherwise shows up as a faint stutter. This affects drawing
+    // only; the physics never sees the blended pose.
+    Mat4 renderTransform(int i, Real alpha) const;
+
     // The contacts solved this step (for drawing / stats).
     const std::vector<ContactConstraint>& contacts() const { return constraints_; }
     int awakeCount() const;
 
 private:
     std::vector<ContactConstraint> constraints_;
+
+    // Every body's pose at the start of the latest step, for renderTransform().
+    struct Pose { Vec3 position; Quat orientation; };
+    std::vector<Pose> previous_;
 
     // Everything the narrowphase found this step, including contacts inside
     // sleeping piles. Only the ones that matter become constraints_.

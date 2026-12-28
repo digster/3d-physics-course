@@ -180,7 +180,11 @@ void World::seedFromCache() {
             const Real d2 = lengthSq(cc.point - c.point);
             if (d2 < best) { best = d2; match = &cc; }
         }
-        if (match) { c.normalImpulse = match->n; c.tangent1Impulse = match->t1; c.tangent2Impulse = match->t2; }
+        if (match) {
+            c.normalImpulse = match->n;
+            c.tangent1Impulse = match->t1;
+            c.tangent2Impulse = match->t2;
+        }
     }
 }
 
@@ -194,7 +198,8 @@ void World::updateCache() {
         if (it != cache_.end()) next[key] = std::move(it->second);
     }
     for (const ContactConstraint& c : constraints_)
-        next[pairKey(c.a, c.b)].push_back({c.point, c.normalImpulse, c.tangent1Impulse, c.tangent2Impulse});
+        next[pairKey(c.a, c.b)].push_back(
+            {c.point, c.normalImpulse, c.tangent1Impulse, c.tangent2Impulse});
     cache_ = std::move(next);
 }
 
@@ -222,8 +227,21 @@ void World::updateSleeping(Real dt) {
     }
 }
 
+Mat4 World::renderTransform(int i, Real alpha) const {
+    const RigidBody& b = rbs[i];
+    // A body added since the last step has no previous pose to blend from.
+    if (i >= static_cast<int>(previous_.size())) return b.transform();
+    const Pose& p = previous_[i];
+    return translation(lerp(p.position, b.position, alpha)) *
+           toMat4(slerp(p.orientation, b.orientation, alpha));
+}
+
 void World::step(Real dt) {
     const int n = static_cast<int>(rbs.size());
+
+    // Remember where everything is now, so drawing can blend toward where it ends up.
+    previous_.resize(rbs.size());
+    for (int i = 0; i < n; ++i) previous_[i] = {rbs[i].position, rbs[i].orientation};
 
     // Sleeping may have been switched off while bodies were asleep.
     if (!sleepingEnabled)

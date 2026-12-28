@@ -113,7 +113,7 @@ struct JointsDemo : App {
 
     void fixedUpdate(Real dt) override { world.step(dt); }
 
-    void render(Renderer3D& r, Real) override {
+    void render(Renderer3D& r, Real alpha) override {
         debug::grid(r, 8, 16);
         const int n = static_cast<int>(world.rbs.size());
         for (int i = 0; i < n; ++i) {
@@ -121,7 +121,7 @@ struct JointsDemo : App {
             const Collider& c = world.colliders[i];
             const Color col = b.isStatic() ? Color::bytes(52, 58, 72)
                             : (sceneVariant() == 3 ? palette::amber : palette::teal);
-            const Mat4 m = translation(b.position) * toMat4(b.orientation);
+            const Mat4 m = world.renderTransform(i, alpha);
             if (c.type == Collider::Type::Sphere) r.drawMesh(ball, m * scaling(Vec3(c.radius)), col);
             else                                  r.drawMesh(cube, m * scaling(c.half), col);
         }

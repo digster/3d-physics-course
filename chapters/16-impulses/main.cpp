@@ -83,24 +83,23 @@ struct ImpulsesDemo : App {
 
     void fixedUpdate(Real dt) override { world.step(dt); }
 
-    void drawBody(Renderer3D& r, int i, const Color& col) {
-        const RigidBody& b = world.rbs[i];
+    void drawBody(Renderer3D& r, int i, const Color& col, Real alpha) {
         const Collider& c = world.colliders[i];
-        const Mat4 m = translation(b.position) * toMat4(b.orientation);
+        const Mat4 m = world.renderTransform(i, alpha);   // blended between physics steps
         if (c.type == Collider::Type::Sphere)
             r.drawMesh(ball, m * scaling(Vec3(c.radius)), col);
         else
             r.drawMesh(cube, m * scaling(c.half), col);
     }
 
-    void render(Renderer3D& r, Real) override {
+    void render(Renderer3D& r, Real alpha) override {
         debug::grid(r, 8, 16);
         const int n = static_cast<int>(world.rbs.size());
         for (int i = 0; i < n; ++i) {
             if (world.rbs[i].isStatic()) {
                 // Body 0 is the floor. The bin's walls are drawn as outlines: solid
                 // ones would stand between the camera and the balls.
-                if (i == 0) drawBody(r, i, Color::bytes(52, 58, 72));
+                if (i == 0) drawBody(r, i, Color::bytes(52, 58, 72), alpha);
                 else {
                     const AABB box = world.colliders[i].aabb(world.rbs[i].position, world.rbs[i].orientation);
                     debug::aabb(r, box.min, box.max, Color::bytes(90, 98, 120));
@@ -110,7 +109,7 @@ struct ImpulsesDemo : App {
             // In the restitution row, tint by bounciness (dim=dead, bright=bouncy).
             Color col = palette::sky;
             if (sceneVariant() == 1) col = lerp3(palette::slate, palette::teal, world.colliders[i].restitution);
-            drawBody(r, i, col);
+            drawBody(r, i, col, alpha);
         }
     }
 

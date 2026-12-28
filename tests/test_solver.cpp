@@ -219,3 +219,25 @@ TEST_CASE("Switching sleeping off wakes everyone") {
     s.w.step(1.0f / 120.0f);
     CHECK(s.w.awakeCount() == 2);
 }
+
+TEST_CASE("Drawing blends between the last two steps") {
+    World w;
+    w.gravity = {0, 0, 0};
+    Collider bc = Collider::box({0.5f, 0.5f, 0.5f});
+    const int b = w.add(makeBody(bc, {0, 0, 0}, 1.0f), bc);
+    w.rbs[b].linearVelocity = {12, 0, 0};                    // 0.1 m per step
+    w.rbs[b].setAngularVelocity({0, 12, 0});                 // 0.1 rad per step
+    w.step(1.0f / 120.0f);
+
+    auto xAt = [&](Real alpha) { return transformPoint(w.renderTransform(b, alpha), {0, 0, 0}).x; };
+    CHECK(xAt(0.0f) == doctest::Approx(0.0f));
+    CHECK(xAt(0.5f) == doctest::Approx(0.05f));
+    CHECK(xAt(1.0f) == doctest::Approx(0.1f));
+    // Half the turn as well: +x has swung 0.05 rad toward -z.
+    const Vec3 dir = transformDir(w.renderTransform(b, 0.5f), {1, 0, 0});
+    CHECK(dir.z == doctest::Approx(-std::sin(0.05f)).epsilon(1e-3));
+
+    // Added between steps: drawn where it is, not blended from nowhere.
+    const int late = w.add(makeBody(bc, {7, 0, 0}, 1.0f), bc);
+    CHECK(transformPoint(w.renderTransform(late, 0.0f), {0, 0, 0}).x == doctest::Approx(7.0f));
+}

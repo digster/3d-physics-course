@@ -99,12 +99,17 @@ rate, using the accumulator pattern (Glenn Fiedler's "Fix Your Timestep"):
 ```
   accumulator += frameTime (clamped, to survive a debugger pause)
   while accumulator >= dt:
-      previousState = currentState        # keep last two states…
-      fixedUpdate(dt)                      # …integrate one deterministic step
+      fixedUpdate(dt)                      # integrate one deterministic step
       accumulator -= dt
-  alpha = accumulator / dt                 # leftover fraction
-  render(alpha)                            # …and interpolate between them
+  alpha = accumulator / dt                 # leftover fraction of a step
+  render(alpha)                            # …lets a demo draw between two steps
 ```
+
+`App` only hands out `alpha`; using it is up to the demo, because only the demo knows
+what its state is. The `World`-based chapters (16–19) draw through
+`World::renderTransform(i, alpha)`, which keeps every body's previous pose and blends
+(lerp for position, slerp for orientation). Earlier chapters ignore `alpha` to stay
+short: at 120 Hz the difference is barely visible.
 
 Fixing `dt` matters here more than in most games: integrator stability and
 restitution/energy behavior depend on a constant step, and a constant step is

@@ -92,7 +92,7 @@ struct RestingDemo : App {
         }
     }
 
-    void render(Renderer3D& r, Real) override {
+    void render(Renderer3D& r, Real alpha) override {
         debug::grid(r, 7, 14);
         const int n = static_cast<int>(world.rbs.size());
         for (int i = 0; i < n; ++i) {
@@ -102,7 +102,7 @@ struct RestingDemo : App {
             if (b.isStatic())      col = Color::bytes(48, 54, 68);
             else if (world.awake[i]) col = palette::amber;     // awake = bright
             else                     col = Color::bytes(70, 96, 150);   // asleep = dim blue
-            const Mat4 m = translation(b.position) * toMat4(b.orientation);
+            const Mat4 m = world.renderTransform(i, alpha);
             if (c.type == Collider::Type::Sphere) r.drawMesh(ball, m * scaling(Vec3(c.radius)), col);
             else                                  r.drawMesh(cube, m * scaling(c.half), col);
         }

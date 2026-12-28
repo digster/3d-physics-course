@@ -89,7 +89,7 @@ struct FrictionDemo : App {
 
     void fixedUpdate(Real dt) override { world.step(dt); }
 
-    void render(Renderer3D& r, Real) override {
+    void render(Renderer3D& r, Real alpha) override {
         debug::grid(r, 8, 16);
         const int n = static_cast<int>(world.rbs.size());
         for (int i = 0; i < n; ++i) {
@@ -97,7 +97,7 @@ struct FrictionDemo : App {
             const Collider& c = world.colliders[i];
             const Color col = b.isStatic() ? Color::bytes(52, 58, 72)
                             : (sceneVariant() == 3 ? frictionColor(c.friction) : palette::amber);
-            r.drawMesh(cube, translation(b.position) * toMat4(b.orientation) * scaling(c.half), col);
+            r.drawMesh(cube, world.renderTransform(i, alpha) * scaling(c.half), col);
         }
     }
 
