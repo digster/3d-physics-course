@@ -4,6 +4,7 @@
 #include "joint.hpp"
 
 #include <cmath>
+#include <limits>
 
 namespace p3d {
 
@@ -13,7 +14,7 @@ static Real scalarEffMass(Real imA, Real imB, const Mat3& invIA, const Mat3& inv
     const Real k = imA + imB +
                    dot(d, cross(invIA * cross(rA, d), rA)) +
                    dot(d, cross(invIB * cross(rB, d), rB));
-    return (k > kEpsilon) ? Real(1) / k : Real(0);
+    return (k > 0) ? Real(1) / k : Real(0);   // k == 0 only if neither body can move
 }
 
 // ---------------------------------------------------------------------------
@@ -126,7 +127,10 @@ void HingeJoint::prepare(std::vector<RigidBody>& bodies, Real dt) {
     const Real k11 = dot(t1, invSum * t1), k12 = dot(t1, invSum * t2);
     const Real k21 = dot(t2, invSum * t1), k22 = dot(t2, invSum * t2);
     const Real det = k11 * k22 - k12 * k21;
-    const Real invDet = (std::fabs(det) > kEpsilon) ? Real(1) / det : 0;
+    // Judge "singular" relative to the entries, not by an absolute size: heavy
+    // bodies have tiny inverse inertias, and their hinges must still work.
+    const bool solvable = det > std::numeric_limits<Real>::epsilon() * k11 * k22;
+    const Real invDet = solvable ? Real(1) / det : 0;
     angMassInv[0] =  k22 * invDet; angMassInv[1] = -k12 * invDet;
     angMassInv[2] = -k21 * invDet; angMassInv[3] =  k11 * invDet;
 

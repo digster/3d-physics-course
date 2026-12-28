@@ -3,6 +3,7 @@
 // ===========================================================================
 #include "solver.hpp"
 
+#include <algorithm>   // std::max
 #include <cmath>
 
 namespace p3d {
@@ -20,7 +21,7 @@ static Real effectiveMass(Real invMassA, Real invMassB,
     const Real k = invMassA + invMassB +
                    dot(d, cross(invIA * rnA, rA)) +
                    dot(d, cross(invIB * rnB, rB));
-    return (k > kEpsilon) ? Real(1) / k : Real(0);
+    return (k > 0) ? Real(1) / k : Real(0);   // k == 0 only if neither body can move
 }
 
 void prepareContacts(std::vector<ContactConstraint>& cs, std::vector<RigidBody>& bodies,

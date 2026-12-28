@@ -115,3 +115,9 @@ TEST_CASE("Quat stays unit-length through integration") {
     for (int i = 0; i < 1000; ++i) q = integrate(q, omega, 1.0f / 120.0f);
     CHECK(close(length(q), 1.0f, 1e-3f));   // normalisation keeps it valid
 }
+
+TEST_CASE("Mat4 inverse handles very small scales") {
+    const Mat4 M = translation(Vec3{1, 2, 3}) * scaling(Vec3(0.001f));   // metres → millimetres
+    const Vec3 p{4, -5, 6};
+    CHECK(close(transformPoint(inverse(M), transformPoint(M, p)), p, 1e-2f));
+}

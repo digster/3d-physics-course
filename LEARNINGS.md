@@ -44,6 +44,13 @@ Hard-won, project-specific gotchas. Read before you trip over the same wire.
   formula collapses to `m/3·(h_i² + h_j²)`, not the textbook `m/12·(s_i² + s_j²)`
   with full side lengths `s = 2h`. Easy to be off by 4× if you mix them.
 
+- **Never test a determinant against an absolute epsilon.** It scales with the cube
+  of the entries, so `det < 1e-6 → singular` silently gave a 20 cm, 1 kg box the
+  identity as its inverse inertia (150× too hard to spin) and blew up joints on
+  1000 kg bodies. `inverse(Mat3)` now rescales to a largest entry of 1 first, and
+  returns the zero matrix (not the identity) when there is no inverse. The same
+  trap applies to any "is it basically zero?" test on a quantity with units.
+
 - **EPA diverges if the polytope winding is inconsistent.** Two bugs, one symptom
   (hundreds of faces, never converging): (1) the *initial tetrahedron* face set
   must be consistently wound — every shared edge must appear in opposite
