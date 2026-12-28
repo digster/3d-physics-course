@@ -58,7 +58,7 @@ int main(int argc, char** argv) {
     // The self-test has to run on machines with no screen, so ask SDL for a video driver
     // that draws into memory. (Skip this on a first read: it's for automated testing.)
     if (selftest) {
-        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen,dummy");
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy,offscreen");
         SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
     }
 

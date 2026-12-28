@@ -21,6 +21,16 @@ Hard-won, project-specific gotchas. Read before you trip over the same wire.
   fallback pins the real git tag `release-3.4.8`. Don’t assume the brew string is
   a formula revision.
 
+- **Headless SDL: use the `dummy` video driver, not `offscreen`.** On macOS
+  `offscreen` fails to create a window ("Could not initialize OpenGL / GLES library").
+  `dummy` plus the software renderer works everywhere and gives the same pixels.
+
+- **Include what you use.** GCC and Clang pull in `<algorithm>` through other headers;
+  MSVC doesn't. Only the Windows CI job catches a missing one.
+
+- **Sanitizer flags belong on `project_warnings`, not in `add_compile_options`.** The
+  latter also instruments the SDL we fetch, and Clang then refuses to link it.
+
 ## Physics
 
 - **Free rotation leaks energy with a naive quaternion step.** Integrating

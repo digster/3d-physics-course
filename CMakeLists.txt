@@ -56,10 +56,11 @@ option(PHYS3D_BUILD_DEMOS "Build the chapter demos (needs SDL3)" ON)
 option(PHYS3D_BUILD_TESTS "Build the tests" ON)
 option(PHYS3D_SANITIZE "Build with AddressSanitizer + UBSan (GCC/Clang)" OFF)
 if(PHYS3D_SANITIZE AND NOT MSVC)
-    # Catches out-of-bounds access and undefined behaviour while the program runs.
-    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined
-                        -fno-omit-frame-pointer)
-    add_link_options(-fsanitize=address,undefined)
+    # Catches out-of-bounds access and undefined behaviour while the program runs. Goes
+    # through project_warnings, like the warnings, so it covers our code and not SDL's.
+    target_compile_options(project_warnings INTERFACE
+        -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    target_link_options(project_warnings INTERFACE -fsanitize=address,undefined)
 endif()
 
 # ----------------------------------------------------------------------------

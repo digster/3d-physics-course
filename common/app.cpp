@@ -23,11 +23,13 @@ App::~App() { shutdownSDL(); }
 // ---------------------------------------------------------------------------
 bool App::initSDL(bool headless) {
     // A self-test must run anywhere, including on a build server with no screen. SDL's
-    // "offscreen" and "dummy" video drivers draw into memory, and the software renderer
-    // needs no GPU. (If you set the SDL_VIDEO_DRIVER or SDL_RENDER_DRIVER environment
-    // variables yourself, SDL lets those win over these hints.)
+    // "dummy" video driver pretends to have one and draws into memory, and the software
+    // renderer needs no GPU. ("offscreen" sounds like the better name, but on macOS it
+    // insists on OpenGL ES, which isn't there; it is only the fallback.) If you set the
+    // SDL_VIDEO_DRIVER or SDL_RENDER_DRIVER environment variables yourself, SDL lets
+    // those win over these hints.
     if (headless) {
-        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen,dummy");
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy,offscreen");
         SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) {
