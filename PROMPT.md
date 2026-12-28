@@ -118,3 +118,16 @@ Analysis only — no engine, chapter, or docs code was changed. Probed the engin
 with throwaway programs, ran the demos for 5–10 simulated seconds, and prototyped
 the main fixes outside the repo. Findings, measurements, and the suggested order of
 work are in `memory/2026-12-28.md`.
+
+> Check for the repo access again.
+
+GitHub access was restored; pushed the analysis notes.
+
+> Okay, work on everything.
+
+Worked through all 23 findings, failing test first where one applied: SAT face
+preference (toppling towers), scale-safe matrix inverse, island sleeping, rolling
+resistance, sweep-and-prune, soft-body friction, mesh winding, large-triangle
+splitting, render interpolation, headless self-tests with physics checks for every
+scene, CI on Linux/macOS/Windows, and implementation sections for Chapters 10, 12–15
+and 19. Details in `memory/2026-12-28.md`.
