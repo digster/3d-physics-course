@@ -154,9 +154,16 @@ Hard-won, project-specific gotchas. Read before you trip over the same wire.
   `dot(viewNormal, centroid) >= 0`. Doing it in view space (before the y-flip of
   the viewport transform) avoids sign confusion from the screen mapping.
 
-- **Painter’s algorithm limits.** Interpenetrating triangles can sort wrong for a
-  frame — accepted on purpose (penetration is what the solver fixes). If you see
-  z-fighting flicker, it’s the sort, not a bug; `W` wireframe helps read it.
+- **Painter’s algorithm limits.** Two kinds. Interpenetrating triangles can sort
+  wrong for a frame: accepted on purpose (penetration is what the solver fixes).
+  Triangles much bigger than the bodies also sort wrong, and that one is NOT
+  harmless: an unsplit floor hid nearly half the visible points of the boxes on it.
+  `drawMesh` splits them (`render/triangle_split.hpp`). If bodies go missing, count
+  them in the physics first; if they are all there, suspect the sort.
+
+- **Look at a demo after it has settled, not just at frame 40.** The hidden bodies,
+  the toppling tower and the runaway bin were all invisible in the first third of a
+  second, which is all the self-test used to capture.
 
 ## Docs / browser verification
 

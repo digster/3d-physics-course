@@ -30,7 +30,6 @@ struct ImpulsesDemo : App {
     World world;
     Mesh ball = mesh::sphere(1.0f, 12, 16);
     Mesh cube = mesh::box({1, 1, 1});
-    Mesh slab = mesh::box({1, 1, 1});
 
     ImpulsesDemo() {
         camera.target   = {0, 1.5f, 0};
@@ -98,7 +97,16 @@ struct ImpulsesDemo : App {
         debug::grid(r, 8, 16);
         const int n = static_cast<int>(world.rbs.size());
         for (int i = 0; i < n; ++i) {
-            if (world.rbs[i].isStatic()) { drawBody(r, i, Color::bytes(52, 58, 72)); continue; }
+            if (world.rbs[i].isStatic()) {
+                // Body 0 is the floor. The bin's walls are drawn as outlines: solid
+                // ones would stand between the camera and the balls.
+                if (i == 0) drawBody(r, i, Color::bytes(52, 58, 72));
+                else {
+                    const AABB box = world.colliders[i].aabb(world.rbs[i].position, world.rbs[i].orientation);
+                    debug::aabb(r, box.min, box.max, Color::bytes(90, 98, 120));
+                }
+                continue;
+            }
             // In the restitution row, tint by bounciness (dim=dead, bright=bouncy).
             Color col = palette::sky;
             if (sceneVariant() == 1) col = lerp3(palette::slate, palette::teal, world.colliders[i].restitution);

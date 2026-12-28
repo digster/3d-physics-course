@@ -5,10 +5,12 @@
 //  each classic stage of a rasteriser so you can map code to theory.
 // ===========================================================================
 #include "renderer3d.hpp"
+#include "triangle_split.hpp"
 
 #include <SDL3/SDL.h>
 #include <algorithm>   // std::sort
 #include <array>
+#include <cmath>
 
 namespace p3d {
 
@@ -56,12 +58,15 @@ bool Renderer3D::projectToScreen(const Vec3& worldPoint, float& outX, float& out
 namespace {
 constexpr Real kNearClip = 0.02f;   // view-space near plane distance
 
-std::vector<Vec3> clipAgainstNear(const std::array<Vec3, 3>& tri) {
+// The surviving polygon: at most four corners. A fixed-size array, because this runs
+// for every triangle of every frame and must not touch the heap.
+struct ClippedPoly { std::array<Vec3, 4> v; int count{0}; };
+
+ClippedPoly clipAgainstNear(const std::array<Vec3, 3>& tri) {
     // signed distance: positive when the point is on the keep side (in front)
     auto sdist = [](const Vec3& p) { return -kNearClip - p.z; };
 
-    std::vector<Vec3> out;
-    out.reserve(4);
+    ClippedPoly out;
     for (int i = 0; i < 3; ++i) {
         const Vec3& cur  = tri[i];
         const Vec3& next = tri[(i + 1) % 3];
@@ -70,11 +75,11 @@ std::vector<Vec3> clipAgainstNear(const std::array<Vec3, 3>& tri) {
         const bool  inCur  = dCur  >= 0;
         const bool  inNext = dNext >= 0;
 
-        if (inCur) out.push_back(cur);
+        if (inCur) out.v[out.count++] = cur;
         // If the edge crosses the plane, insert the intersection point.
         if (inCur != inNext) {
             const Real t = dCur / (dCur - dNext);   // where along the edge it crosses
-            out.push_back(lerp(cur, next, t));
+            out.v[out.count++] = lerp(cur, next, t);
         }
     }
     return out;
@@ -127,25 +132,31 @@ void Renderer3D::drawMesh(const Mesh& mesh, const Mat4& model, const Color& colo
         const Color shaded    = color.shaded(brightness);
 
         // Stage 5: near-plane clip (view space), then fan-triangulate whatever
-        // polygon survives.
-        const std::vector<Vec3> poly = clipAgainstNear({v0, v1, v2});
-        if (poly.size() < 3) continue;   // entirely behind the camera
+        // polygon survives and project it to the screen.
+        auto queue = [&](const Vec3& p0, const Vec3& p1, const Vec3& p2) {
+            const ClippedPoly poly = clipAgainstNear({p0, p1, p2});
+            for (int k = 1; k + 1 < poly.count; ++k) {   // fewer than 3 corners → nothing
+                const Vec3& a = poly.v[0];
+                const Vec3& b = poly.v[k];
+                const Vec3& c = poly.v[k + 1];
 
-        for (size_t k = 1; k + 1 < poly.size(); ++k) {
-            const Vec3& a = poly[0];
-            const Vec3& b = poly[k];
-            const Vec3& c = poly[k + 1];
+                ScreenTri st;
+                viewToScreen(a, st.x[0], st.y[0]);
+                viewToScreen(b, st.x[1], st.y[1]);
+                viewToScreen(c, st.x[2], st.y[2]);
+                st.color = shaded;
+                // Depth key = average view-space z. Camera looks down -z, so more
+                // negative = farther away → drawn first (painter's algorithm).
+                st.depth = (a.z + b.z + c.z) * (Real(1) / Real(3));
+                tris_.push_back(st);
+            }
+        };
 
-            ScreenTri st;
-            viewToScreen(a, st.x[0], st.y[0]);
-            viewToScreen(b, st.x[1], st.y[1]);
-            viewToScreen(c, st.x[2], st.y[2]);
-            st.color = shaded;
-            // Depth key = average view-space z. Camera looks down -z, so more
-            // negative = farther away → drawn first (painter's algorithm).
-            st.depth = (a.z + b.z + c.z) * (Real(1) / Real(3));
-            tris_.push_back(st);
-        }
+        // One depth per triangle only works for small triangles, so big ones (floors,
+        // walls) are cut up first; see triangle_split.hpp. Wireframe mode doesn't
+        // sort, and cutting would draw edges the mesh doesn't have.
+        if (wireframe_) queue(v0, v1, v2);
+        else            splitTriangle(v0, v1, v2, kMaxSortEdge, queue);
     }
 }
 

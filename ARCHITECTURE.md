@@ -68,6 +68,7 @@ Data flow for one frame:
     ▼
   view/camera space  ──► backface cull (skip triangles facing away)
     │                └─► flat shading (one lambert term from a face normal)
+    │  split big triangles       (so one depth per triangle is a fair summary)
     │  near-plane clip           (split triangles straddling the camera plane)
     ▼
   clip space  ── ÷ w ──►  NDC  ──► viewport transform ──► screen pixels
@@ -80,11 +81,15 @@ Data flow for one frame:
 **Key design decision — one global triangle buffer per frame.** `Renderer3D`
 accumulates triangles from *every* mesh into a single list, then sorts once in
 `end()`. If each mesh sorted and drew itself, objects could not correctly
-occlude one another. The trade-off is the painter's algorithm's known
-limitation: mutually interpenetrating triangles can sort wrong for a frame.
-For a physics tutorial that is acceptable — interpenetration is exactly the
-state the collision response is about to fix, and the `W` wireframe toggle makes
-overlaps legible.
+occlude one another. The painter's algorithm has two known limitations:
+
+- *Big triangles sort badly*, because each gets one average depth. A floor made of
+  two huge triangles would be painted over the bodies standing on it. `drawMesh`
+  therefore cuts any triangle with an edge over `kMaxSortEdge` (1 m) first; see
+  `render/triangle_split.hpp`.
+- *Interpenetrating triangles* can still sort wrong for a frame. That is acceptable
+  here: interpenetration is exactly the state the collision response is about to
+  fix, and the `W` wireframe toggle makes overlaps legible.
 
 ### The fixed-timestep loop (`app.*`)
 

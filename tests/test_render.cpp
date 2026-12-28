@@ -7,9 +7,15 @@
 // ===========================================================================
 #include <doctest/doctest.h>
 #include "common/math/math.hpp"
+#include "common/render/camera.hpp"
 #include "common/render/mesh.hpp"
+#include "common/render/triangle_split.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <string>
+#include <vector>
 
 using namespace p3d;
 
@@ -65,4 +71,75 @@ TEST_CASE("The ground plane faces up") {
         const Vec3 n = cross(m.positions[m.indices[t * 3 + 1]] - p0, m.positions[m.indices[t * 3 + 2]] - p0);
         CHECK(n.y > 0);
     }
+}
+
+struct Tri { Vec3 a, b, c; };
+
+TEST_CASE("Splitting a triangle keeps its area and facing, and bounds its edges") {
+    const Vec3 a{-12, 0, -12}, b{-12, 0, 12}, c{12, 0, 12};
+    const Vec3 whole = cross(b - a, c - a);
+    Real area = 0, longest = 0;
+    int flipped = 0;
+    splitTriangle(a, b, c, 1.0f, [&](const Vec3& p, const Vec3& q, const Vec3& r) {
+        const Vec3 n = cross(q - p, r - p);
+        area += length(n);
+        if (dot(n, whole) <= 0) ++flipped;
+        longest = std::max({longest, distance(p, q), distance(q, r), distance(r, p)});
+    });
+    CHECK(area == doctest::Approx(length(whole)).epsilon(1e-3));
+    CHECK(longest <= 1.0f);
+    CHECK(flipped == 0);
+
+    // A small triangle passes straight through, and a broken one terminates.
+    int pieces = 0;
+    auto count = [&](const Vec3&, const Vec3&, const Vec3&) { ++pieces; };
+    splitTriangle({0,0,0}, {0.5f,0,0}, {0,0.5f,0}, 1.0f, count);
+    CHECK(pieces == 1);
+    const Real nan = std::numeric_limits<Real>::quiet_NaN();
+    splitTriangle({nan,0,0}, {nan,0,0}, {nan,0,0}, 1.0f, count);
+    CHECK(pieces == 2);
+}
+
+// What fraction of the visible points on boxes standing on a 24 m floor would the
+// painter's algorithm wrongly cover with floor? For each point, find the floor piece directly
+// behind it on the line of sight; that piece must sort as FARTHER than the face.
+static Real fractionPaintedOver(Real maxEdge) {
+    OrbitCamera cam;                              // Chapter 16's default view
+    cam.target = {0, 1.5f, 0}; cam.distance = 14; cam.pitch = radians(10);
+    const Mat4 view = cam.viewMatrix();
+    const Vec3 eye = cam.position();
+    auto depth = [&](const Tri& t) {
+        return (transformPoint(view, t.a).z + transformPoint(view, t.b).z + transformPoint(view, t.c).z) / Real(3);
+    };
+    auto split = [&](const Mesh& m, const Vec3& at) {
+        std::vector<Tri> out;
+        for (int t = 0; t < m.triangleCount(); ++t)
+            splitTriangle(at + m.positions[m.indices[t * 3]], at + m.positions[m.indices[t * 3 + 1]],
+                          at + m.positions[m.indices[t * 3 + 2]], maxEdge,
+                          [&](const Vec3& a, const Vec3& b, const Vec3& c) { out.push_back({a, b, c}); });
+        return out;
+    };
+    auto contains = [](const Tri& t, const Vec3& p) {   // both in the plane y = 0
+        auto side = [&](const Vec3& u, const Vec3& v) { return cross(v - u, p - u).y; };
+        const Real s0 = side(t.a, t.b), s1 = side(t.b, t.c), s2 = side(t.c, t.a);
+        return (s0 >= 0 && s1 >= 0 && s2 >= 0) || (s0 <= 0 && s1 <= 0 && s2 <= 0);
+    };
+    const std::vector<Tri> floor = split(mesh::plane(24.0f), {});
+
+    int wrong = 0, total = 0;
+    for (int gx = -4; gx <= 4; ++gx)
+        for (int gz = -4; gz <= 4; ++gz)
+            for (const Tri& face : split(mesh::box({0.5f, 0.5f, 0.5f}), {gx * 2.0f, 0.5f, gz * 2.0f})) {
+                const Vec3 p = (face.a + face.b + face.c) / Real(3);
+                if (dot(cross(face.b - face.a, face.c - face.a), eye - p) <= 0) continue;   // culled
+                const Vec3 onFloor = eye + (p - eye) * (eye.y / (eye.y - p.y));
+                for (const Tri& f : floor)
+                    if (contains(f, onFloor)) { ++total; if (depth(f) > depth(face)) ++wrong; break; }
+            }
+    return Real(wrong) / Real(total);
+}
+
+TEST_CASE("A big floor no longer paints over the bodies standing on it") {
+    CHECK(fractionPaintedOver(1000.0f) > 0.3f);        // unsplit: nearly half of it vanished
+    CHECK(fractionPaintedOver(kMaxSortEdge) < 0.01f);  // a stray point where box meets floor
 }
