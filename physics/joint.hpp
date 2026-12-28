@@ -36,6 +36,19 @@ struct Joint {
     virtual void prepare(std::vector<RigidBody>& bodies, Real dt) = 0;
     virtual void warmStart(std::vector<RigidBody>& bodies) = 0;
     virtual void solve(std::vector<RigidBody>& bodies) = 0;
+
+protected:
+    // World-space inverse inertias, computed once in prepare() and reused by every
+    // solve() pass (the bodies don't turn while the solver iterates).
+    Mat3 invIA{}, invIB{};
+    void cacheInertia(const std::vector<RigidBody>& bodies) {
+        invIA = bodies[bodyA].invInertiaWorld();
+        invIB = bodies[bodyB].invInertiaWorld();
+    }
+    // Velocity of the anchor at offset r from a body's centre: v + ω × r.
+    static Vec3 anchorVelocity(const RigidBody& b, const Mat3& invI, const Vec3& r) {
+        return b.linearVelocity + cross(invI * b.angularMomentum, r);
+    }
 };
 
 // --- Distance joint: a rigid rod between two anchor points ------------------

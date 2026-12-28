@@ -39,7 +39,12 @@ struct ContactConstraint {
     Vec3 rA{}, rB{};        // contact point relative to each centre of mass
     Vec3 t1{}, t2{};        // two tangent directions (the friction plane)
     Real normalMass{0}, t1Mass{0}, t2Mass{0};   // effective masses
-    Real velocityBias{0};   // target normal velocity (restitution + Baumgarte)
+    Real velocityBias{0};   // target normal velocity (restitution or Baumgarte)
+    // Each body's world-space inverse inertia, I⁻¹_world = R · I⁻¹_body · Rᵀ. That
+    // is two matrix products, and the solver needs it for every velocity it reads.
+    // Bodies don't turn during the solve (only their velocities change), so we
+    // work it out once per step and keep it here.
+    Mat3 invIA{}, invIB{};
 };
 
 struct SolverConfig {
