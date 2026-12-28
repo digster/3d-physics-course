@@ -101,6 +101,81 @@
   relative spin <em>perpendicular</em> to the axis (two more equations), keeping the axes
   aligned while leaving the swing free.</p>
 
+  <h2>Implementation</h2>
+  <p>Every joint answers the same three calls, and <code>World::step</code> doesn’t know or care
+  which kind it is talking to:</p>
+  <pre><code class="cpp">virtual void prepare(std::vector&lt;RigidBody&gt;&amp; bodies, Real dt) = 0;
+virtual void warmStart(std::vector&lt;RigidBody&gt;&amp; bodies) = 0;
+virtual void solve(std::vector&lt;RigidBody&gt;&amp; bodies) = 0;</code></pre>
+  <p><code>prepare</code> runs once per step and works out everything that won’t change while the
+  solver iterates. <code>solve</code> runs ten times or so, and is as short as we can make it.</p>
+
+  <h3>The ball-socket, start to finish</h3>
+  <p>First, where are the two anchor points right now, and how far is each from its body’s
+  centre?</p>
+  <pre><code class="cpp">worldA = A.worldPoint(localA);
+worldB = B.worldPoint(localB);
+rA = worldA - A.position;
+rB = worldB - B.position;</code></pre>
+  <p>Then the matrix K from the formula above, and its inverse:</p>
+  <pre><code class="cpp">Mat3 K = Mat3::identity() * (A.invMass + B.invMass);
+const Mat3 sA = skew(rA), sB = skew(rB);
+K = K - sA * invIA * sA - sB * invIB * sB;
+effMass = inverse(K);
+
+bias = (worldA - worldB) * (beta / dt);   // drive the two anchors together</code></pre>
+  <div class="callout math">
+    <span class="label">What does K mean? A worked example</span>
+    <p>K answers the question “if I push here with an impulse of 1, how much does this point speed
+    up?” Take a 2 kg cube, 1 m on a side, hanging from a fixed point 1.5 m above its centre. Its
+    inverse mass is 0.5, and its inverse inertia is 3 about every axis.</p>
+    <ul>
+      <li><strong>Push straight up</strong>, along the line to the centre. The cube can’t turn, so
+        only its mass matters: K is <code>0.5</code>. One over that is 2 kg, the whole cube.</li>
+      <li><strong>Push sideways.</strong> Now the cube mostly spins, and the anchor moves easily:
+        <code>0.5 + 1.5² × 3 = 7.25</code>. One over that is 0.14 kg. The cube feels fourteen
+        times lighter!</li>
+    </ul>
+    <p>Pushing the end of a hanging rod feels just like that. K is a matrix, not a single number,
+    because the answer depends on the direction you push in.</p>
+  </div>
+  <p>With all that prepared, one solver pass is four lines. How fast are the two anchors drifting
+  apart? What impulse would stop that, and pull in a little of the gap? Apply it to one body, and
+  its opposite to the other:</p>
+  <pre><code class="cpp">const Vec3 vrel = anchorVelocity(A, invIA, rA) - anchorVelocity(B, invIB, rB);
+const Vec3 P = effMass * (-(vrel + bias));   // 3×3 solve, no clamp (equality)
+accum += P;
+A.applyImpulse(P, worldA);
+B.applyImpulse(-P, worldB);</code></pre>
+  <p>Hold it next to Chapter 16’s contact solve. The only thing missing is
+  <code>std::max(0, …)</code>.</p>
+
+  <h3>The hinge’s extra two equations</h3>
+  <p>A hinge does all of the above, and then looks at spin. It picks two directions,
+  <code>t1</code> and <code>t2</code>, at right angles to the hinge pin, and cancels the relative
+  spin about both. Spin about the pin itself is never mentioned, which is what leaves the door free
+  to swing:</p>
+  <pre><code class="cpp">const Vec3 wrel = invIB * B.angularMomentum - invIA * A.angularMomentum;
+const Real c1 = dot(wrel, t1) + angBias1;
+const Real c2 = dot(wrel, t2) + angBias2;</code></pre>
+  <p>The two biases come from <code>cross(axisA, axisB)</code>. When the pins are perfectly lined
+  up that is zero, and when they are a little off it points along the turn that would line them
+  up again.</p>
+
+  <div class="callout warn">
+    <span class="label">A bug we shipped: joints for giants</span>
+    <p>To invert a matrix you divide by its <strong>determinant</strong>, a single number that is
+    zero when no inverse exists. Our code checked for that with “if the determinant is below
+    0.000001, give up”. It sounds careful. It was wrong.</p>
+    <p>For heavy bodies, K is <em>supposed</em> to be small, because heavy things barely budge. And
+    a determinant multiplies three entries together. For a tonne, each is about 0.001, so the
+    determinant is about 0.000000001. The matrix was perfectly fine, we declared it broken, and a
+    1000 kg weight on a ball joint shot off into space. The mirror image happened to a 20 cm box,
+    whose tiny inertia made it 150 times too hard to spin.</p>
+    <p>The fix is to scale the matrix to a sensible size first and judge it then. More generally:
+    “is this number tiny?” means nothing until you say <em>compared to what</em>.</p>
+  </div>
+
   <div class="callout warn">
     <span class="label">A bug worth its own paragraph</span>
     Our first hinge went berserk — the door's angular velocity spiked into the thousands
@@ -127,6 +202,11 @@
     <li>Scene <kbd>3</kbd>: the ragdoll is nothing but boxes and ball sockets, yet it
       collapses like a body. Complex behaviour, simple parts — the recurring theme of the
       whole course.</li>
+    <li>In the code, make the last link of the chain 50 times heavier than the others
+      (<code>addBox</code>’s third argument). The chain visibly stretches. Ten passes aren’t
+      enough to carry such a big correction up through such light links. Raise
+      <code>world.solver.iterations</code> and it firms up. Big mass ratios are hard for every
+      iterative solver, including the famous ones.</li>
   </ul>
 
   <h2>Takeaways</h2>

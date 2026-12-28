@@ -90,10 +90,138 @@
     infinite loop. See <code>physics/gjk.cpp</code> and <code>LEARNINGS.md</code>.
   </div>
 
+  <h2>Implementation</h2>
+  <p>GJK has a reputation for being hard. The idea isn’t; the bookkeeping is. We’ll go through it
+  on a flat, 2D example first, because everything that happens in 3D already happens there.</p>
+
+  <h3>The support function</h3>
+  <p>For a list of vertices, “farthest that way” is the biggest dot product:</p>
+  <pre><code class="cpp">Vec3 supportOf(const std::vector&lt;Vec3&gt;&amp; pts, const Vec3&amp; dir) {
+    int best = 0;
+    Real bestDot = dot(pts[0], dir);
+    for (int i = 1; i &lt; static_cast&lt;int&gt;(pts.size()); ++i) {
+        const Real d = dot(pts[i], dir);
+        if (d &gt; bestDot) { bestDot = d; best = i; }
+    }
+    return pts[best];
+}</code></pre>
+  <p>And here is the trick that makes GJK cheap. To get the farthest point of the Minkowski
+  difference, we never build it. The farthest point of “A minus B” is the farthest point of A
+  minus the <em>nearest</em> point of B, and “nearest that way” is just “farthest the opposite
+  way”:</p>
+  <pre><code class="cpp">SupportPoint support(const std::vector&lt;Vec3&gt;&amp; A, const std::vector&lt;Vec3&gt;&amp; B, const Vec3&amp; dir) {
+    const Vec3 a = supportOf(A, dir);
+    return {a - supportOf(B, -dir), a};
+}</code></pre>
+  <p>(We keep <code>a</code> alongside. Hold that thought; it pays off at the very end.)</p>
+
+  <h3>GJK by hand</h3>
+  <p>Take two squares, each 2 wide. A is centred on the origin, B is centred at
+  <code>(1.5, 0)</code>. They overlap by half a unit. Their Minkowski difference is a square 4
+  wide, centred at <code>(−1.5, 0)</code>, so it runs from −3.5 to 0.5 in x and from −2 to 2 in
+  y. The origin is inside, but GJK doesn’t know that yet.</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" role="img" aria-label="Three steps of GJK: a point, then a line, then a triangle that encloses the origin">
+      <g fill="var(--d-accent)" opacity="0.10" stroke="var(--d-accent)">
+        <rect x="30" y="50" width="160" height="160"/><rect x="240" y="50" width="160" height="160"/><rect x="450" y="50" width="160" height="160"/>
+      </g>
+      <!-- 1 px = 1/40: x = left + (X+3.5)*40, y = 130 - Y*40 ; origin at left+140,130 -->
+      <g fill="var(--d-c)"><circle cx="170" cy="130" r="4.5"/><circle cx="380" cy="130" r="4.5"/><circle cx="590" cy="130" r="4.5"/></g>
+      <circle cx="190" cy="210" r="5" fill="var(--d-a)"/>
+      <line x1="400" y1="210" x2="240" y2="50" stroke="var(--d-a)" stroke-width="2.5"/>
+      <circle cx="400" cy="210" r="5" fill="var(--d-a)"/><circle cx="240" cy="50" r="5" fill="var(--d-a)"/>
+      <polygon points="610,210 450,50 610,50" fill="var(--d-a)" opacity="0.25" stroke="var(--d-a)" stroke-width="2.5"/>
+      <g fill="var(--d-a)"><circle cx="610" cy="210" r="5"/><circle cx="450" cy="50" r="5"/><circle cx="610" cy="50" r="5"/></g>
+      <g font-size="12" fill="var(--d-muted)" text-anchor="middle">
+        <text x="110" y="235">1 · a point</text><text x="320" y="235">2 · a line</text><text x="530" y="235">3 · a triangle: caught it</text>
+      </g>
+      <g font-size="11" fill="var(--d-c)" text-anchor="end"><text x="164" y="126">origin</text><text x="374" y="126">origin</text><text x="584" y="146">origin</text></g>
+      <g font-size="13" fill="var(--d-stroke)" text-anchor="middle"><text x="110" y="36">A ⊖ B</text></g>
+    </svg>
+    <figcaption>The shaded square is A ⊖ B, which GJK never sees. It only meets the dots, one per
+    call to the support function.</figcaption>
+  </figure>
+  <ol>
+    <li><strong>A point.</strong> Pick any direction, say +x. The support point is
+      <code>(0.5, −2)</code>. (The corner <code>(0.5, 2)</code> is equally far; either will do.)</li>
+    <li><strong>A line.</strong> Look from there toward the origin: direction
+      <code>(−0.5, 2)</code>. The support point that way is <code>(−3.5, 2)</code>. Did we get
+      <em>past</em> the origin? The dot product is
+      <code>(−3.5)(−0.5) + (2)(2) = 5.75</code>. It’s positive, so yes. Carry on.</li>
+    <li><strong>A triangle.</strong> The origin lies on the upper right of that line. Look that
+      way, <code>(1, 1)</code>, and the support point is <code>(0.5, 2)</code>. Now the three
+      points form a triangle, and the origin is inside it. In 2D that’s the end: the squares
+      overlap.</li>
+  </ol>
+  <p>Three questions, and we never touched the other corners. If B had been far away, step 2 would
+  have come up short. When the farthest point in the origin’s direction still doesn’t reach the
+  origin, nothing does, and the shapes are apart:</p>
+  <pre><code class="cpp">for (int iter = 0; iter &lt; 64; ++iter) {
+    if (lengthSq(dir) &lt; 1e-12f) dir = {1, 0, 0};
+    const SupportPoint a = support(A, B, dir);
+    if (dot(a.p, dir) &lt; 0) return false;    // farthest point didn't pass origin → apart
+    s.insert(s.begin(), a);               // push to front (a is newest)
+    if (doSimplex(s, dir)) { outSimplex = s; return true; }
+}</code></pre>
+
+  <h3>Choosing where to look next</h3>
+  <p><code>doSimplex</code> is the bookkeeping. Given the points so far, it decides which part of
+  them is closest to the origin, forgets the rest, and points <code>dir</code> at the origin from
+  there. The line case shows the pattern:</p>
+  <pre><code class="cpp">if (dot(ab, ao) &gt; 0) {
+    dir = tripleCross(ab, ao, ab);    // perpendicular to ab, toward origin
+} else {
+    s = {a}; dir = ao;                // origin is behind a → keep just a
+}</code></pre>
+  <p>Here <code>ab</code> runs along the line and <code>ao</code> from <code>a</code> to the
+  origin. The odd-looking <em>triple cross product</em>
+  <code>cross(cross(ab, ao), ab)</code> is a neat trick. The first cross product gives a vector
+  sticking out of the plane that holds the line and the origin. Crossing that with the line again
+  lands you back <em>in</em> the plane, at a right angle to the line, on the origin’s side.</p>
+  <p>The triangle and tetrahedron cases ask the same thing with more regions to check: “is the
+  origin beyond this edge? beyond this face?” They are spelled out, one comment per region, in
+  <code>physics/gjk.cpp</code>.</p>
+
+  <h3>EPA by hand</h3>
+  <p>Back to the squares. GJK stopped with a triangle around the origin, and EPA now grows it
+  toward the true outline:</p>
+  <ol>
+    <li>Find the side of the triangle nearest the origin. It’s the vertical one at
+      <code>x = 0.5</code>, at a distance of 0.5.</li>
+    <li>Ask for the support point straight out through that side, in direction +x. The answer is
+      at <code>x = 0.5</code> again. We can’t get any farther, so this side is already part of
+      the real outline.</li>
+    <li>Done. The depth is <strong>0.5</strong> and the direction is <strong>+x</strong>.</li>
+  </ol>
+  <p>Had the support point been farther out, EPA would have removed that side, connected its two
+  ends to the new point, and gone round again. In 3D the sides are triangles, and one new point can
+  “see” several at once, so they all come off and the hole is stitched up. The stopping test is
+  the same:</p>
+  <pre><code class="cpp">const SupportPoint p = support(A, B, dir);
+const Real d = dot(p.p, dir);
+if (d - faces[closest].dist &lt; 1e-4f) {            // converged to the surface</code></pre>
+  <p>One sign to watch. We built “A minus B”, so EPA’s outward direction points from A toward B.
+  Our rule from Chapter 13 is that normals point from B toward A, so the code flips it once, right
+  there, and nobody else ever has to think about it.</p>
+
+  <h3>Where do they touch?</h3>
+  <p>EPA has given us a direction and a depth, both read off the Minkowski difference. But that
+  shape isn’t anywhere in the world. Where should we draw the dot?</p>
+  <p>This is why each support point remembered which point of A it came from. The spot nearest the
+  origin lies on one triangle, so it is some mix of that triangle’s three corners: 20% of this
+  one, 50% of that, 30% of the third. (Those percentages are called
+  <strong>barycentric coordinates</strong>.) Take the same mix of the three points of A, and you
+  get the point of A involved in the contact:</p>
+  <pre><code class="cpp">const Vec3 onA = a.onA * wa + b.onA * wb + c.onA * wc;
+return onA - q * Real(0.5);                           // halfway to onB = onA - q</code></pre>
+  <p>Our first version skipped this and used the corner of A that reached deepest toward B. It
+  looked plausible, and for more than half of all poses that corner wasn’t touching B at all.</p>
+
   <h2>Run it</h2>
   <pre><code class="cpp">./build/bin/ch15_gjk            # 1 cube+octahedron · 2 two octahedra · 3 tetra+cube</code></pre>
   <p>One shape drifts through another. GJK decides overlap; when they intersect, both turn
-  coral and EPA draws the green push-out vector (normal × depth). Notice the code never
+  coral and EPA draws the green push-out vector (normal × depth), starting from the middle of the
+  overlap. Notice the code never
   special-cases “cube” or “octahedron” — it only ever calls the support function.</p>
 
   <h2>Experiments</h2>

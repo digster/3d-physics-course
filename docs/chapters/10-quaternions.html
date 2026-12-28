@@ -133,12 +133,102 @@
   camera from one pose to another, and something you simply cannot do by averaging
   matrices or angles.</p>
 
+  <h2>Implementation</h2>
+  <p>The whole class is about sixty lines, and most of them are arithmetic you never have to
+  touch again. It is still worth walking through once, because every rigid body from here on
+  is steered by these few functions. They all live in <code>common/math/quat.hpp</code>.</p>
+
+  <h3>Building one from an axis and an angle</h3>
+  <pre><code class="cpp">static Quat fromAxisAngle(const Vec3&amp; axisIn, Real angle) {
+    const Vec3 a = normalize(axisIn);
+    const Real half = angle * Real(0.5);
+    const Real s = std::sin(half);
+    return {std::cos(half), a.x * s, a.y * s, a.z * s};
+}</code></pre>
+  <p>That is the formula from above, read left to right. We normalize the axis first (rescale
+  it to length 1), so you can pass something lazy like <code>{1, 1, 0}</code> and still get a
+  clean rotation.</p>
+
+  <h3>Rotating a vector</h3>
+  <p>Written out in full, the sandwich
+  <math><mi>q</mi><mi>v</mi><msup><mi>q</mi><mrow><mo>−</mo><mn>1</mn></mrow></msup></math> is
+  two quaternion multiplications. Most of the terms cancel, and what is left is two cross
+  products:</p>
+  <pre><code class="cpp">inline Vec3 rotate(const Quat&amp; q, const Vec3&amp; v) {
+    const Vec3 u = vec(q);                       // vector part
+    const Vec3 t = Real(2) * cross(u, v);
+    return v + q.w * t + cross(u, t);
+}</code></pre>
+  <div class="callout math">
+    <span class="label">Worked example: turn +x by 90° about +y</span>
+    <p>The half-angle is 45°, and both its cosine and its sine are 0.7071. So
+    <code>w = 0.7071</code> and the vector part is <code>u = (0, 0.7071, 0)</code>. Rotate
+    <code>v = (1, 0, 0)</code>:</p>
+    <ol>
+      <li><code>t = 2 · cross(u, v) = (0, 0, −1.4142)</code></li>
+      <li><code>w · t = (0, 0, −1)</code></li>
+      <li><code>cross(u, t) = (−1, 0, 0)</code></li>
+      <li>Add them up: <code>(1, 0, 0) + (0, 0, −1) + (−1, 0, 0) = (0, 0, −1)</code></li>
+    </ol>
+    <p>So +x swings round to −z. Check it with your right hand: thumb up along +y, and your
+    fingers curl from +x toward −z. Chapter 3’s <code>rotationY(90°)</code> agrees, and
+    <code>tests/test_math.cpp</code> makes sure the two always will.</p>
+  </div>
+
+  <h3>Composing two rotations</h3>
+  <pre><code class="cpp">inline constexpr Quat operator*(const Quat&amp; a, const Quat&amp; b) {
+    return {
+        a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z,
+        a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
+        a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+        a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w,
+    };
+}</code></pre>
+  <p>Nobody memorises this one. It is what you get by multiplying out
+  <math><mo>(</mo><mi>w</mi><mo>+</mo><mi>x</mi><mi>i</mi><mo>+</mo><mi>y</mi><mi>j</mi><mo>+</mo><mi>z</mi><mi>k</mi><mo>)</mo></math>
+  by another of the same, with one odd rule: <math><mi>i</mi><mi>j</mi><mo>=</mo><mi>k</mi></math>
+  but <math><mi>j</mi><mi>i</mi><mo>=</mo><mo>−</mo><mi>k</mi></math>. That sign flip is where
+  “the order matters” comes from.</p>
+  <p>It also shows the half-angle earning its keep. A 45° turn about y stores
+  <code>cos 22.5°</code>. Multiply it by itself and out comes <code>cos 45°</code>: the
+  quaternion for a 90° turn.</p>
+
+  <h3>Spinning over time</h3>
+  <p>Here is <math><mi>d</mi><mi>q</mi><mo>/</mo><mi>d</mi><mi>t</mi></math> turned into code
+  in the most direct way: work out the change, add it, and rescale to length 1.</p>
+  <pre><code class="cpp">inline Quat integrate(const Quat&amp; q, const Vec3&amp; omega, Real dt) {
+    const Quat wq{0, omega.x, omega.y, omega.z};   // pure-vector quaternion
+    const Quat dq = (wq * q) * (Real(0.5) * dt);   // ½ ω q dt
+    return normalize(q + dq);
+}</code></pre>
+  <p>The <code>normalize</code> matters. Adding <code>dq</code> steps off the unit sphere in a
+  straight line, so the result is always a touch too long. Without the rescale, the error piles
+  up and the body slowly swells as it turns.</p>
+  <div class="callout tip">
+    <span class="label">Good enough for a demo, not for a rigid body</span>
+    Does the shape of that code look familiar? “Take the rate now, step along it” is Chapter 5’s
+    <em>explicit Euler</em>, and it leaks energy here too. Chapter 11 replaces it with a midpoint
+    step that turns by the exact angle.
+  </div>
+
+  <h3>Blending between two orientations</h3>
+  <p>Slerp picks the weights so the turn happens at a steady rate. Two lines guard against the
+  special cases:</p>
+  <pre><code class="cpp">    Real cosTheta = a.w*b.w + a.x*b.x + a.y*b.y + a.z*b.z;
+    // q and -q are the same rotation; flip a so we take the short way around.
+    if (cosTheta &lt; 0) { a = a * Real(-1); cosTheta = -cosTheta; }</code></pre>
+  <p>Why would <math><mi>q</mi></math> and <math><mo>−</mo><mi>q</mi></math> be the same
+  rotation? The sandwich uses <math><mi>q</mi></math> twice, so two minus signs cancel. Every
+  orientation therefore has two quaternions. Blend toward the wrong one and the object turns
+  the long way round, 350° instead of 10°.</p>
+
   <h2>Run it</h2>
   <pre><code class="cpp">./build/bin/ch10_quaternions    # 1 Euler/gimbal lock · 2 quaternion spin · 3 slerp</code></pre>
   <p>Scene <kbd>1</kbd> drives a little ship with Euler angles while pitch sweeps toward
   ±90°; watch the red roll axis swing up to meet the green yaw axis, and the HUD announce
   the lock. Scene <kbd>2</kbd> spins the same ship with a quaternion — it tumbles through
-  every orientation forever without a hitch. Scene <kbd>3</kbd> slerps between two poses.</p>
+  every orientation forever without a hitch. Scene <kbd>3</kbd> slerps between two poses, shown
+  as faint ghosts.</p>
 
   <h2>Experiments</h2>
   <ul>

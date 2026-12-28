@@ -79,7 +79,113 @@
     The box that owns the shallowest axis provides the <em>reference face</em>; the other box’s
     most-facing face is the <em>incident face</em>. We trim the incident face against the sides
     of the reference face — like using the reference face as a cookie cutter — and keep the
-    trimmed corners that lie below it. Those (up to four) points are the manifold.
+    trimmed corners that lie below it. Those points are the manifold: four when the faces line up
+    squarely, and up to eight when one is turned over the other (a square cut by a square can
+    have at most eight corners).
+  </div>
+
+  <h2>Implementation</h2>
+  <h3>Testing one axis</h3>
+  <p>The shadow formula from the box above becomes one short function. <code>axis</code> holds
+  the box’s three edges as world directions, <code>half</code> its half-widths:</p>
+  <pre><code class="cpp">Real projectedRadius(const Obb&amp; b, const Vec3&amp; L) {
+    return b.half[0] * std::fabs(dot(b.axis[0], L)) +
+           b.half[1] * std::fabs(dot(b.axis[1], L)) +
+           b.half[2] * std::fabs(dot(b.axis[2], L));
+}</code></pre>
+  <p>With <code>t</code> the vector from A’s centre to B’s, the overlap along an axis is “reach of
+  A, plus reach of B, minus the distance between the centres”:</p>
+  <pre><code class="cpp">const Real overlap = projectedRadius(A, L) + projectedRadius(B, L) - std::fabs(dot(t, L));
+if (overlap &lt; 0) return false;            // a gap exists → not colliding</code></pre>
+  <div class="callout math">
+    <span class="label">Worked example</span>
+    <p>Two boxes with half-widths of 1, neither one turned, with B sitting 1.6 above A. So
+    <code>t = (0, 1.6, 0)</code>.</p>
+    <ul>
+      <li>Along x: <code>1 + 1 − 0 = 2</code>. A deep overlap.</li>
+      <li>Along y: <code>1 + 1 − 1.6 = 0.4</code>. Much shallower.</li>
+      <li>Along z: <code>2</code> again.</li>
+    </ul>
+    <p>The smallest is y. So the way to separate the boxes is vertically, by 0.4. Pushing them
+    apart sideways would take five times as far. That is all “shallowest way out” means.</p>
+  </div>
+
+  <h3>Clipping: the cookie cutter</h3>
+  <p>To <strong>clip</strong> a polygon against a line means to cut off whatever sticks out
+  beyond it. Walk around the corners. Keep each one that is on the good side, and wherever an edge
+  crosses the line, add a new corner at the crossing. This recipe is called
+  <em>Sutherland–Hodgman</em>:</p>
+  <pre><code class="cpp">for (int i = 0; i &lt; m; ++i) {
+    const Vec3&amp; cur = poly[i];
+    const Vec3&amp; nxt = poly[(i + 1) % m];
+    const Real dc = dot(n, cur) - d, dn = dot(n, nxt) - d;
+    const bool inCur = dc &lt;= 0, inNxt = dn &lt;= 0;
+    if (inCur) out.push_back(cur);
+    if (inCur != inNxt) out.push_back(lerp(cur, nxt, dc / (dc - dn)));
+}</code></pre>
+  <p><code>dc</code> and <code>dn</code> are the signed distances of the two corners from the
+  cutting plane (Chapter 13’s sphere-vs-plane idea again). If they have different signs the edge
+  crosses the plane, and <code>dc / (dc − dn)</code> says how far along. Do this for the four
+  sides of the reference face and you have the shape both faces share.</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 640 210" role="img" aria-label="An incident face, turned and shifted, is cut by the four sides of the reference face; the shared polygon's corners become contact points">
+      <rect x="50" y="50" width="110" height="110" fill="var(--d-a)" opacity="0.15" stroke="var(--d-a)" stroke-width="2"/>
+      <polygon points="110,30 200,85 145,175 55,120" fill="var(--d-b)" opacity="0.18" stroke="var(--d-b)" stroke-width="2"/>
+      <text x="60" y="185" font-size="12" fill="var(--d-a)">reference face</text>
+      <text x="172" y="70" font-size="12" fill="var(--d-b)">incident face</text>
+      <text x="258" y="110" font-size="24" fill="var(--d-muted)">→</text>
+      <rect x="350" y="50" width="110" height="110" fill="none" stroke="var(--d-a)" stroke-width="1.5" stroke-dasharray="4 4"/>
+      <polygon points="410,30 500,85 445,175 355,120" fill="none" stroke="var(--d-b)" stroke-width="1.5" stroke-dasharray="4 4"/>
+      <polygon points="397.8,50 442.7,50 460,60.6 460,150.5 454.2,160 420.5,160 355,120" fill="var(--d-c)" opacity="0.22" stroke="var(--d-c)" stroke-width="2"/>
+      <g fill="var(--d-c)">
+        <circle cx="397.8" cy="50" r="4.5"/><circle cx="442.7" cy="50" r="4.5"/><circle cx="460" cy="60.6" r="4.5"/>
+        <circle cx="460" cy="150.5" r="4.5"/><circle cx="454.2" cy="160" r="4.5"/><circle cx="420.5" cy="160" r="4.5"/><circle cx="355" cy="120" r="4.5"/>
+      </g>
+      <text x="350" y="198" font-size="12" fill="var(--d-c)">the manifold: every corner of the overlap</text>
+    </svg>
+    <figcaption>Looking straight down on two faces. What they share is a polygon, and its corners
+    are the contact points: seven of them, in this pose.</figcaption>
+  </figure>
+
+  <h3>When two edges cross</h3>
+  <p>If the winning axis came from a pair of <em>edges</em>, no faces are touching. Lay one pencil
+  across another and they meet at a single point, so one contact is exactly right. To find it we
+  take the two edges and compute the closest points between them, then use the spot halfway.</p>
+  <p>“Closest points on two lines” is a pair of simple equations, with one trap. As the lines
+  become parallel, the answer runs away toward infinity (where <em>do</em> two nearly parallel
+  lines come closest?). So we clamp both points to the real, finite edges:</p>
+  <pre><code class="cpp">Real s = (denom &gt; Real(1e-4)) ? (uv * vw - uw) / denom : Real(0);
+s = clamp(s, -A.half[i], A.half[i]);
+const Real t = clamp(uv * s + vw, -B.half[j], B.half[j]);</code></pre>
+
+  <h2>The tie that topples towers</h2>
+  <p>This section is about one line of code, and it is the most useful thing on the page.</p>
+  <p>Stack two boxes. The right answer is obvious: top face on bottom face, four contact points.
+  But look at the fifteen axes again. The boxes are square to each other, so
+  the cross product of A’s x-edge with B’s z-edge is <em>also</em> vertical. So the vertical
+  axis is on the list several times: as a face normal, and as edge pairs. They all measure the
+  same overlap, or they would if computers did exact arithmetic. In real life one of them comes
+  out as 0.0049999 and another as 0.0050001, and which is which changes from step to step.</p>
+  <p>Our first version simply kept the smallest:</p>
+  <pre><code class="cpp">if (overlap &lt; minOverlap) { minOverlap = overlap; bestAxis = L; bestType = type; }</code></pre>
+  <p>Whenever an edge pair won that coin toss, four contact points collapsed into one. For
+  that step the box was balancing on a point. It rocked a hair to one side, then the
+  face won again and caught it, then an edge won… Nothing looked wrong at first. Five boxes in a
+  tower leaned a little more every second, and after four seconds they fell over.</p>
+  <p>The cure is to give faces the benefit of the doubt. An edge has to be <em>clearly</em>
+  shallower to win, by 5% and half a millimetre:</p>
+  <pre><code class="cpp">bool clearlyShallower(const Candidate&amp; challenger, const Candidate&amp; best) {
+    return challenger.overlap &lt; Real(0.95) * best.overlap - Real(0.0005);
+}</code></pre>
+  <p>With that, a ten-box tower stands.</p>
+  <div class="callout tip">
+    <span class="label">Two lessons that outlive this chapter</span>
+    <p><strong>When floats are nearly tied, “smallest” is a coin toss.</strong> If the choice
+    matters, decide what you want in a tie and say so in the code.</p>
+    <p><strong>Suspect the inputs before the algorithm.</strong> We first blamed the tower on the
+    solver from Chapter 17, and wrote that down as a fact. The solver was fine. It was being fed
+    a different set of contacts every step. Printing how many contacts each pair had, step by
+    step, showed the problem in a minute.</p>
   </div>
 
   <h2>Run it</h2>
@@ -99,6 +205,9 @@
     <li>In scene <kbd>1</kbd>, count the manifold points as the boxes slide: four when faces are
       flush, fewer as they slide off the edge. That count is exactly why stacking needs clipping,
       not a single point.</li>
+    <li>See the tie for yourself. In <code>physics/sat.cpp</code>, make
+      <code>clearlyShallower</code> return <code>challenger.overlap &lt; best.overlap</code>,
+      rebuild, and run <code>ch17_friction</code>. Give the tower five seconds.</li>
   </ul>
 
   <h2>Takeaways</h2>
@@ -109,6 +218,8 @@
       penetration depth.</li>
     <li>Clip the touching faces into a <strong>manifold</strong> of several points — what stable
       resting contact needs.</li>
+    <li>In a near-tie, <strong>prefer the face</strong>. A manifold that flickers between four
+      points and one will bring down any tower.</li>
   </ul>
 </article>
 </body>
