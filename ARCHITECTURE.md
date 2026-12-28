@@ -202,7 +202,7 @@ The climax: contacts (IV) acting on rigid bodies (III) via an impulse solver.
 |------|----------------|---------------|
 | `physics/collider.hpp` | a shape (sphere/box) + material (restitution, friction) bound to a body; builds its AABB and inertia tensor | Ch 16 |
 | `physics/solver.hpp/.cpp` | the sequential-impulse solver: `ContactConstraint` (effective masses, tangent basis, bias), warm start, and one velocity pass (normal impulse clamped ≥0, friction clamped to the Coulomb cone) | Ch 16–17 |
-| `physics/world.hpp/.cpp` | **the whole engine assembled** — bodies + colliders + the full `step()`: gravity → broadphase → narrowphase dispatch → warm-started solve → integrate positions → sleeping, with a body-pair contact cache for warm starting | Ch 16–18 |
+| `physics/world.hpp/.cpp` | **the whole engine assembled** — bodies + colliders + the full `step()`: gravity → broadphase → narrowphase dispatch → islands → warm-started solve → integrate positions → sleeping, with a body-pair contact cache for warm starting | Ch 16–18 |
 
 `RigidBody` gained velocity-level operations for the solver: `applyImpulse`
 (linear + `r×J` angular), `velocityAtPoint`, and `integratePosition` (advance
@@ -218,8 +218,18 @@ using solved velocities; the orientation update was factored into
   rebounds higher than it fell (a bug we hit; see `LEARNINGS.md`).
 - **Warm starting** (re-applying last frame's per-contact impulses, matched by
   body pair + point proximity) is what makes stacks stable at ~10 iterations.
-- **Sleeping**: a body still for `timeToSleep` seconds is frozen and skipped;
-  bodies in contact keep each other awake, so an "island" sleeps/wakes together.
+- **Sleeping works on islands.** `World` groups moving bodies joined by contacts or
+  joints with union-find; static bodies never link islands (every pile touches the
+  same floor). An island sleeps once its most restless member has been still for
+  `timeToSleep` seconds, and wakes whole when an awake body touches it or when any
+  member loses a contact. The second rule is why the narrowphase still runs on
+  sleepers: `World` compares this step's touching pairs with the last step's. Poke a
+  sleeping body from outside and you must call `World::wake(i)`.
+- **Broadphase**: `World` uses sweep-and-prune because it needs no cell size. All
+  three methods return the same pairs in the same order, so swapping them changes no
+  result. The grid files oversized boxes (a floor) on a separate list.
+- **Constraints carry their own inverse inertia** (`invIA`/`invIB`, filled in
+  `prepare`), because rebuilding `R·I⁻¹·Rᵀ` per velocity query dominated the solve.
   Stacks do not depend on it: a ten-box tower stands with sleeping off (tested).
 
 ### Part VI — Constraints & Joints (implemented)

@@ -13,6 +13,7 @@
 #include "physics/gjk.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <random>
 #include <vector>
 
@@ -59,9 +60,8 @@ TEST_CASE("All three broadphases return the same candidate set") {
     auto brute = broadphaseBrute(boxes);
     auto sweep = broadphaseSweep(boxes);
     auto grid  = broadphaseGrid(boxes, 1.5f);
-    std::sort(brute.begin(), brute.end());
-    std::sort(sweep.begin(), sweep.end());
-    std::sort(grid.begin(),  grid.end());
+    // They also agree on the ORDER (sorted by body index), which keeps the solver
+    // deterministic and lets you swap one for another without changing a result.
     CHECK(sweep == brute);
     CHECK(grid  == brute);
     CHECK(brute.size() > 0);   // the test would be meaningless with no overlaps
@@ -172,4 +172,25 @@ TEST_CASE("SAT edge-edge contacts lie on both boxes") {
     }
     CHECK(edgeContacts > 100);                  // the poses really do hit edges
     CHECK(stray <= edgeContacts / 200);         // at most 0.5%, near-degenerate poses
+}
+
+TEST_CASE("Broadphases cope with a huge floor and runaway bodies") {
+    // The scene every physics demo has: one enormous floor and many small bodies.
+    // Plus a body that was flung absurdly far away, as happens when a sim blows up.
+    std::mt19937 rng(4);
+    std::uniform_real_distribution<Real> p(-20, 20), h(0, 3);
+    std::vector<AABB> boxes;
+    boxes.push_back(AABB::fromCenterHalf({0, -0.5f, 0}, {4000, 0.5f, 4000}));
+    for (int i = 0; i < 150; ++i) boxes.push_back(AABB::fromCenterHalf({p(rng), h(rng), p(rng)}, Vec3(0.5f)));
+    boxes.push_back(AABB::fromCenterHalf({1e12f, 0, -1e12f}, Vec3(0.5f)));
+
+    const auto start = std::chrono::steady_clock::now();
+    const auto grid = broadphaseGrid(boxes, 2.0f);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+
+    CHECK(grid == broadphaseBrute(boxes));
+    CHECK(broadphaseSweep(boxes) == broadphaseBrute(boxes));
+    // The floor covers 16 million cells. Filing it into every one took seconds and
+    // gigabytes; the point of a broadphase is to be nearly free.
+    CHECK(elapsed < std::chrono::milliseconds(500));
 }

@@ -82,8 +82,11 @@ void World::findContacts() {
     std::vector<AABB> boxes(n);
     for (int i = 0; i < n; ++i) boxes[i] = colliders[i].aabb(rbs[i].position, rbs[i].orientation);
 
+    // Sweep-and-prune needs no tuning: a grid wants a cell size to match the bodies,
+    // and we don't know what the scene will hold. Any of the three would give the
+    // same result.
     Contact tmp[8];
-    for (const BroadPair& pr : broadphaseGrid(boxes, 2.0f)) {
+    for (const BroadPair& pr : broadphaseSweep(boxes)) {
         const int i = pr.first, j = pr.second;
         if (rbs[i].isStatic() && rbs[j].isStatic()) continue;   // two walls never collide
         if (jointedPairs_.count(pairKey(i, j))) continue;       // jointed bodies don't collide

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <unordered_map>
 
 namespace p3d {
@@ -56,6 +57,7 @@ std::vector<BroadPair> broadphaseSweep(const std::vector<AABB>& boxes, Real marg
                 pairs.push_back(ordered(a, cur));
         active.push_back(cur);
     }
+    std::sort(pairs.begin(), pairs.end());   // same order as the other two methods
     return pairs;
 }
 
@@ -65,6 +67,11 @@ std::vector<BroadPair> broadphaseSweep(const std::vector<AABB>& boxes, Real marg
 //  only touch if they share at least one cell, so we only compare within-cell
 //  boxes. A box spanning several cells lands in each, which can produce the same
 //  pair more than once, so we de-duplicate at the end.
+//
+//  The grid's weakness is a body much bigger than a cell. A 200 m floor in 2 m
+//  cells covers ten thousand of them, and filing it into every one costs far more
+//  than the grid saves. So a box covering too many cells skips the grid and goes on
+//  a short "oversized" list, which is simply checked against everybody.
 // ---------------------------------------------------------------------------
 namespace {
 struct Cell { int x, y, z; bool operator==(const Cell& o) const { return x==o.x && y==o.y && z==o.z; } };
@@ -77,7 +84,20 @@ struct CellHash {
         return h;
     }
 };
-inline int cellCoord(Real v, Real inv) { return static_cast<int>(std::floor(v * inv)); }
+
+// Which cell a coordinate falls in. Converting a float to an int it doesn't fit in
+// is undefined behaviour in C++, and a simulation that blows up will hand us such
+// floats, so everything beyond a million cells is filed in the outermost cell.
+// (Written as !(c > -limit) so that a NaN also takes that branch.)
+int cellCoord(Real v, Real inv) {
+    constexpr Real kLimit = 1.0e6f;
+    const Real c = std::floor(v * inv);
+    if (!(c > -kLimit)) return -static_cast<int>(kLimit);
+    return static_cast<int>(std::min(c, kLimit));
+}
+
+// A box covering more cells than this is "oversized" (a 4x4x4 block).
+constexpr std::int64_t kMaxCellsPerBox = 64;
 }  // namespace
 
 std::vector<BroadPair> broadphaseGrid(const std::vector<AABB>& boxes, Real cellSize, Real margin) {
@@ -86,11 +106,14 @@ std::vector<BroadPair> broadphaseGrid(const std::vector<AABB>& boxes, Real cellS
 
     std::unordered_map<Cell, std::vector<int>, CellHash> grid;
     grid.reserve(static_cast<size_t>(n) * 2);
+    std::vector<int> oversized;
     for (int i = 0; i < n; ++i) {
         const AABB& b = boxes[i];
         const int x0 = cellCoord(b.min.x - margin, inv), x1 = cellCoord(b.max.x + margin, inv);
         const int y0 = cellCoord(b.min.y - margin, inv), y1 = cellCoord(b.max.y + margin, inv);
         const int z0 = cellCoord(b.min.z - margin, inv), z1 = cellCoord(b.max.z + margin, inv);
+        const std::int64_t cells = std::int64_t(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
+        if (cells > kMaxCellsPerBox) { oversized.push_back(i); continue; }
         for (int x = x0; x <= x1; ++x)
             for (int y = y0; y <= y1; ++y)
                 for (int z = z0; z <= z1; ++z)
@@ -105,7 +128,12 @@ std::vector<BroadPair> broadphaseGrid(const std::vector<AABB>& boxes, Real cellS
                 if (boxes[members[i]].overlaps(boxes[members[j]], margin))
                     pairs.push_back(ordered(members[i], members[j]));
     }
-    // De-duplicate pairs that shared more than one cell.
+    for (int big : oversized)
+        for (int j = 0; j < n; ++j)
+            if (j != big && boxes[big].overlaps(boxes[j], margin))
+                pairs.push_back(ordered(big, j));
+
+    // De-duplicate pairs that shared more than one cell, or were both oversized.
     std::sort(pairs.begin(), pairs.end());
     pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
     return pairs;

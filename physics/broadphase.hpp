@@ -14,8 +14,10 @@
 //    * sweep-and-prune    — sort by one axis, sweep a line across; only nearby
 //                           boxes are ever compared. Great when motion is small.
 //    * uniform grid       — drop boxes into a grid of cells; only boxes sharing a
-//                           cell can be paired. Great when bodies are evenly sized.
-//  All three return the SAME set of candidate pairs (the tests below check that).
+//                           cell can be paired. Great when bodies are evenly sized;
+//                           oversized ones (a floor) are handled separately.
+//  All three return the SAME candidate pairs in the SAME order, sorted by body index
+//  (tests/test_collision.cpp checks that).
 // ===========================================================================
 #pragma once
 
