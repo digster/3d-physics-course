@@ -337,8 +337,16 @@ directly. Conventions:
 
 ## Testing & verification
 
-- **Unit tests** (`tests/`, doctest + CTest) cover the math identities,
-  integrator energy behavior, and later the geometry/solver routines.
-- **`--selftest`** on every demo renders a few frames to an offscreen surface,
-  writes a BMP, and exits `0` — a fast smoke test that the whole pipeline links
-  and runs headlessly (used in CI and during development).
+- **Unit tests** (`tests/`, doctest) cover the math identities, integrator energy
+  behaviour, collision geometry, the solver, joints, soft bodies, and the SDL-free parts
+  of the renderer (`p3d_mesh`, `triangle_split.hpp`). They never link SDL, so
+  `-DPHYS3D_BUILD_DEMOS=OFF` builds and runs them on a machine without it.
+  `-DPHYS3D_SANITIZE=ON` adds AddressSanitizer and UBSan.
+- **Every demo is an integration test.** `--selftest` uses SDL's in-memory video driver
+  and software renderer (no screen, no GPU), simulates `--frames N` ticks, then calls the
+  chapter's `App::selfCheck()`, which returns an empty string or a sentence saying what
+  broke. `chapters/CMakeLists.txt` registers each scene with CTest (label `demo`), with
+  longer runs where trouble takes time to show. When you add a scene, give it a check
+  that would fail if the lesson stopped being true.
+- **CI** (`.github/workflows/ci.yml`) runs the engine under sanitizers, everything on
+  Linux/macOS/Windows, and uploads one screenshot per scene.

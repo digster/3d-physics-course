@@ -8,6 +8,10 @@ add_library(p3d_mesh render/mesh.cpp)
 target_include_directories(p3d_mesh PUBLIC ${CMAKE_SOURCE_DIR})
 target_link_libraries(p3d_mesh PRIVATE project_warnings)
 
+if(NOT PHYS3D_BUILD_DEMOS)
+    return()    # everything below needs SDL
+endif()
+
 add_library(p3d_common
     render/renderer3d.cpp
     render/debug_draw.cpp

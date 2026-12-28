@@ -48,10 +48,29 @@ else()
 endif()
 
 # ----------------------------------------------------------------------------
+#  What to build. Both default to ON.
+#    PHYS3D_BUILD_DEMOS=OFF skips the chapters and SDL altogether. The engine and
+#    its unit tests need neither, so this builds in seconds on any machine.
+# ----------------------------------------------------------------------------
+option(PHYS3D_BUILD_DEMOS "Build the chapter demos (needs SDL3)" ON)
+option(PHYS3D_BUILD_TESTS "Build the tests" ON)
+option(PHYS3D_SANITIZE "Build with AddressSanitizer + UBSan (GCC/Clang)" OFF)
+if(PHYS3D_SANITIZE AND NOT MSVC)
+    # Catches out-of-bounds access and undefined behaviour while the program runs.
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined
+                        -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+# ----------------------------------------------------------------------------
 #  SDL3: prefer a system install, fall back to fetching the pinned release.
 # ----------------------------------------------------------------------------
-find_package(SDL3 CONFIG QUIET)
-if(NOT SDL3_FOUND)
+if(PHYS3D_BUILD_DEMOS)
+    find_package(SDL3 CONFIG QUIET)
+endif()
+if(NOT PHYS3D_BUILD_DEMOS)
+    message(STATUS "Demos disabled: building the engine and tests only, without SDL3.")
+elseif(NOT SDL3_FOUND)
     message(STATUS "System SDL3 not found — fetching release-3.4.8 with FetchContent.")
     include(FetchContent)
     FetchContent_Declare(
@@ -59,9 +78,14 @@ if(NOT SDL3_FOUND)
         GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
         GIT_TAG        release-3.4.8
         GIT_SHALLOW    TRUE)
-    # We only need the library, not SDL's own tests/examples.
-    set(SDL_TEST      OFF CACHE BOOL "" FORCE)
-    set(SDL_EXAMPLES  OFF CACHE BOOL "" FORCE)
+    # We only need a window, input, and 2D drawing. Leaving out the rest builds faster
+    # and asks for fewer system packages on Linux.
+    foreach(unused SDL_TEST SDL_TESTS SDL_EXAMPLES SDL_AUDIO SDL_CAMERA SDL_HAPTIC
+                   SDL_JOYSTICK SDL_HIDAPI SDL_SENSOR)
+        set(${unused} OFF CACHE BOOL "" FORCE)
+    endforeach()
+    # On Linux SDL compiles against the desktop's development headers. If configuring
+    # stops with "Couldn't find dependency package", see README.md > Linux packages.
     FetchContent_MakeAvailable(SDL3)
 else()
     message(STATUS "Using system SDL3 ${SDL3_VERSION}")
@@ -70,7 +94,6 @@ endif()
 # ----------------------------------------------------------------------------
 #  doctest: a single-header unit-test framework, fetched at configure time.
 # ----------------------------------------------------------------------------
-option(PHYS3D_BUILD_TESTS "Build the unit tests" ON)
 if(PHYS3D_BUILD_TESTS)
     include(FetchContent)
     FetchContent_Declare(
@@ -87,11 +110,10 @@ endif()
 
 # --- Our own code -----------------------------------------------------------
 add_subdirectory(common)     # the reusable framework (math + render + app)
-# physics/ is added here once Part II introduces it:
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/physics/CMakeLists.txt")
-    add_subdirectory(physics)
+add_subdirectory(physics)    # the engine (Part II onward)
+if(PHYS3D_BUILD_DEMOS)
+    add_subdirectory(chapters)   # the per-chapter demo executables
 endif()
-add_subdirectory(chapters)   # the per-chapter demo executables
 if(PHYS3D_BUILD_TESTS)
     add_subdirectory(tests)
 endif()
@@ -101,5 +123,5 @@ message(STATUS "----------------------------------------------------------")
 message(STATUS " physics3d configured.")
 message(STATUS "   Build:      cmake --build ${CMAKE_BINARY_DIR} -j")
 message(STATUS "   Run a demo: ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ch01_hello_sdl3")
-message(STATUS "   Run tests:  ctest --test-dir ${CMAKE_BINARY_DIR}")
+message(STATUS "   Run tests:  ctest --test-dir ${CMAKE_BINARY_DIR} -j")
 message(STATUS "----------------------------------------------------------")

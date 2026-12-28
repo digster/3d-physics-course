@@ -2,8 +2,8 @@
 #  physics/ — the from-scratch engine, introduced in Part II and grown per part.
 #  It depends only on the header-only math in common/ (no SDL, no rendering), so
 #  the physics can be unit-tested in isolation and reused anywhere.
-#  Header-only pieces (particle, constraint) need no compilation; forces.cpp is
-#  the only translation unit so far.
+#  Header-only pieces (particle, constraint, rigidbody, inertia, ...) need no
+#  compilation.
 # ----------------------------------------------------------------------------
 add_library(p3d_physics
     forces.cpp
