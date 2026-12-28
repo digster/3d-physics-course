@@ -10,9 +10,11 @@
 //     1. apply gravity to velocities
 //     2. broadphase  → candidate pairs        (Ch 12)
 //     3. narrowphase → contacts               (Ch 13–15)
+//        ...and group touching bodies into islands, waking any that were
+//        disturbed                            (Ch 18)
 //     4. warm-start + solve impulses          (Ch 16–17)
 //     5. integrate positions                  (Ch 11)
-//     6. put still bodies to sleep            (Ch 18)
+//     6. put still islands to sleep           (Ch 18)
 //
 //  Bodies are stored as parallel arrays (rigid body, collider, awake flag) so
 //  the solver can take the rigid bodies directly.
@@ -37,7 +39,8 @@ public:
     // --- Scene ------------------------------------------------------------
     std::vector<RigidBody> rbs;         // the bodies
     std::vector<Collider>  colliders;   // one shape+material per body
-    std::vector<char>      awake;       // 0 = sleeping, 1 = awake (char = simple bool)
+    std::vector<char>      awake;       // 0 = sleeping, 1 = awake (char = simple bool);
+                                        // meaningless for static bodies
     std::vector<Real>      sleepTimer;  // seconds a body has been nearly still
     std::vector<std::unique_ptr<Joint>> joints;   // bilateral constraints (Ch 19)
 
@@ -62,12 +65,32 @@ public:
     // Advance the whole simulation by dt.
     void step(Real dt);
 
+    // Wake a body, and with it (on the next step) everything it touches. Call this
+    // after you poke a body from outside: a new velocity or an impulse applied to a
+    // sleeping body does nothing until it is awake to feel it.
+    void wake(int i) { awake[i] = 1; sleepTimer[i] = 0; }
+
     // The contacts solved this step (for drawing / stats).
     const std::vector<ContactConstraint>& contacts() const { return constraints_; }
     int awakeCount() const;
 
 private:
     std::vector<ContactConstraint> constraints_;
+
+    // Everything the narrowphase found this step, including contacts inside
+    // sleeping piles. Only the ones that matter become constraints_.
+    std::vector<Contact> found_;
+
+    // Which body pairs touch, this step and last, as sorted lists of pair keys.
+    // Comparing the two is how we notice that a body has lost its support.
+    std::vector<uint64_t> touching_, prevTouching_;
+
+    // Islands: groups of moving bodies connected by contacts or joints, kept as a
+    // union-find forest. island_[i] is a parent link; follow it to the root and
+    // you have the island's representative body.
+    std::vector<int> island_;
+    int  findIsland(int i);
+    void joinIslands(int a, int b);
 
     // Warm-start cache: for each body pair, the impulses each contact point ended
     // with last frame, so we can re-apply them as a head start this frame.
@@ -78,8 +101,14 @@ private:
     // overlap at the pivot; letting them contact would fight the joint).
     std::unordered_set<uint64_t> jointedPairs_;
 
-    void generateContacts();
+    // A body the simulation has to do work for: able to move, and not asleep.
+    bool isActive(int i) const { return !rbs[i].isStatic() && awake[i]; }
+
+    void findContacts();
     int  collidePair(int i, int j, Contact out[8]) const;
+    void buildIslands();
+    void wakeDisturbed(Real dt);
+    void buildConstraints();
     void seedFromCache();
     void updateCache();
     void updateSleeping(Real dt);

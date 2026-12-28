@@ -7,7 +7,10 @@
 #include "narrowphase.hpp"
 #include "sat.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <limits>
 
 namespace p3d {
 
@@ -17,11 +20,14 @@ static uint64_t pairKey(int a, int b) {
     const uint32_t hi = static_cast<uint32_t>(a < b ? b : a);
     return (static_cast<uint64_t>(hi) << 32) | lo;
 }
+// ...and back again.
+static int keyLow(uint64_t key)  { return static_cast<int>(key & 0xffffffffu); }
+static int keyHigh(uint64_t key) { return static_cast<int>(key >> 32); }
 
 int World::awakeCount() const {
     int n = 0;
     for (size_t i = 0; i < rbs.size(); ++i)
-        if (!rbs[i].isStatic() && awake[i]) ++n;
+        if (isActive(static_cast<int>(i))) ++n;
     return n;
 }
 
@@ -64,8 +70,13 @@ int World::collidePair(int i, int j, Contact out[8]) const {
     return k;
 }
 
-void World::generateContacts() {
-    constraints_.clear();
+// Stages 2 and 3: broadphase, then narrowphase on every surviving pair. Sleeping
+// bodies are included. We won't SOLVE their contacts, but we have to know they
+// exist, or we could not notice when one disappears.
+void World::findContacts() {
+    found_.clear();
+    std::swap(touching_, prevTouching_);
+    touching_.clear();
     const int n = static_cast<int>(rbs.size());
 
     std::vector<AABB> boxes(n);
@@ -79,21 +90,76 @@ void World::generateContacts() {
 
         const int k = collidePair(i, j, tmp);
         if (k == 0) continue;
+        touching_.push_back(pairKey(i, j));
+        found_.insert(found_.end(), tmp, tmp + k);
+    }
+    std::sort(touching_.begin(), touching_.end());
+}
 
-        // Contact makes bodies keep each other awake: a moving body wakes what it
-        // touches, so a stack doesn't sink into a sleeping neighbour.
-        if (awake[i] && !rbs[j].isStatic()) awake[j] = 1;
-        if (awake[j] && !rbs[i].isStatic()) awake[i] = 1;
-        if (!awake[i] && !awake[j]) continue;                   // both asleep → skip solving
+// ---------------------------------------------------------------------------
+//  Islands
+// ---------------------------------------------------------------------------
+// Follow parent links to the root, flattening the path as we go so that the next
+// lookup is nearly free.
+int World::findIsland(int i) {
+    while (island_[i] != i) {
+        island_[i] = island_[island_[i]];
+        i = island_[i];
+    }
+    return i;
+}
 
-        for (int c = 0; c < k; ++c) {
-            ContactConstraint cc;
-            cc.a = tmp[c].a; cc.b = tmp[c].b;
-            cc.point = tmp[c].point; cc.normal = tmp[c].normal; cc.penetration = tmp[c].penetration;
-            cc.restitution = combineRestitution(colliders[cc.a].restitution, colliders[cc.b].restitution);
-            cc.friction    = combineFriction(colliders[cc.a].friction, colliders[cc.b].friction);
-            constraints_.push_back(cc);
-        }
+// Merge two bodies' islands. Static bodies never join one: every pile in the scene
+// touches the same floor, and that must not make them all one island.
+void World::joinIslands(int a, int b) {
+    if (a < 0 || b < 0 || rbs[a].isStatic() || rbs[b].isStatic()) return;
+    island_[findIsland(a)] = findIsland(b);
+}
+
+void World::buildIslands() {
+    island_.resize(rbs.size());
+    for (size_t i = 0; i < island_.size(); ++i) island_[i] = static_cast<int>(i);
+    for (uint64_t key : touching_) joinIslands(keyLow(key), keyHigh(key));
+    for (const auto& j : joints)   joinIslands(j->bodyA, j->bodyB);
+}
+
+// Wake whatever was disturbed since last step. Two things disturb a sleeper:
+//   1. It lost a contact. Its support may be gone, so it has to feel gravity again.
+//      (Skip this check and boxes hang in mid-air when you pull out the one below.)
+//   2. Something awake is in its island: a body landed on it, or a neighbour was
+//      woken. An island is awake or asleep as a whole, never in between.
+void World::wakeDisturbed(Real dt) {
+    // Gravity (stage 1) skipped the sleepers, so a body woken now is handed the
+    // pull it missed. Otherwise its first awake step would be weightless.
+    auto wakeNow = [&](int i) {
+        if (rbs[i].isStatic() || awake[i]) return;
+        wake(i);
+        rbs[i].linearVelocity += gravity * dt;
+    };
+
+    std::vector<uint64_t> lost;
+    std::set_difference(prevTouching_.begin(), prevTouching_.end(),
+                        touching_.begin(), touching_.end(), std::back_inserter(lost));
+    for (uint64_t key : lost) { wakeNow(keyLow(key)); wakeNow(keyHigh(key)); }
+
+    const int n = static_cast<int>(rbs.size());
+    std::vector<char> hasAwake(n, 0);                       // indexed by island root
+    for (int i = 0; i < n; ++i) if (isActive(i)) hasAwake[findIsland(i)] = 1;
+    for (int i = 0; i < n; ++i) if (hasAwake[findIsland(i)]) wakeNow(i);
+}
+
+// Turn the contacts that involve an awake body into solver constraints. This is
+// where a sleeping pile becomes cheap: none of its contacts get past here.
+void World::buildConstraints() {
+    constraints_.clear();
+    for (const Contact& f : found_) {
+        if (!isActive(f.a) && !isActive(f.b)) continue;
+        ContactConstraint cc;
+        cc.a = f.a; cc.b = f.b;
+        cc.point = f.point; cc.normal = f.normal; cc.penetration = f.penetration;
+        cc.restitution = combineRestitution(colliders[f.a].restitution, colliders[f.b].restitution);
+        cc.friction    = combineFriction(colliders[f.a].friction, colliders[f.b].friction);
+        constraints_.push_back(cc);
     }
 }
 
@@ -116,68 +182,88 @@ void World::seedFromCache() {
 }
 
 void World::updateCache() {
-    cache_.clear();
+    std::unordered_map<uint64_t, std::vector<Cached>> next;
+    // Sleeping pairs were not solved, so carry their impulses over untouched. When
+    // the pile wakes it can pick up exactly where it left off.
+    for (uint64_t key : touching_) {
+        if (isActive(keyLow(key)) || isActive(keyHigh(key))) continue;
+        auto it = cache_.find(key);
+        if (it != cache_.end()) next[key] = std::move(it->second);
+    }
     for (const ContactConstraint& c : constraints_)
-        cache_[pairKey(c.a, c.b)].push_back({c.point, c.normalImpulse, c.tangent1Impulse, c.tangent2Impulse});
+        next[pairKey(c.a, c.b)].push_back({c.point, c.normalImpulse, c.tangent1Impulse, c.tangent2Impulse});
+    cache_ = std::move(next);
 }
 
+// Stage 6. Every awake body keeps a "how long have I been still?" timer, but the
+// decision to sleep belongs to the ISLAND: it nods off only once its most
+// restless member has been still for long enough.
 void World::updateSleeping(Real dt) {
     if (!sleepingEnabled) return;
     const int n = static_cast<int>(rbs.size());
+
+    std::vector<Real> islandRest(n, std::numeric_limits<Real>::max());   // by island root
     for (int i = 0; i < n; ++i) {
-        if (rbs[i].isStatic()) continue;
-        const Real lin = length(rbs[i].linearVelocity);
-        const Real ang = length(rbs[i].angularVelocity());
-        if (lin < linearSleepSpeed && ang < angularSleepSpeed) {
-            sleepTimer[i] += dt;
-            if (sleepTimer[i] > timeToSleep) {
-                awake[i] = 0;
-                rbs[i].linearVelocity = Vec3{};      // freeze it cleanly
-                rbs[i].angularMomentum = Vec3{};
-            }
-        } else {
-            sleepTimer[i] = 0;
-            awake[i] = 1;
-        }
+        if (!isActive(i)) continue;
+        const bool still = length(rbs[i].linearVelocity) < linearSleepSpeed &&
+                           length(rbs[i].angularVelocity()) < angularSleepSpeed;
+        sleepTimer[i] = still ? sleepTimer[i] + dt : 0;
+        Real& shortest = islandRest[findIsland(i)];
+        shortest = std::min(shortest, sleepTimer[i]);
+    }
+    for (int i = 0; i < n; ++i) {
+        if (!isActive(i) || islandRest[findIsland(i)] <= timeToSleep) continue;
+        awake[i] = 0;
+        rbs[i].linearVelocity = Vec3{};      // freeze it cleanly
+        rbs[i].angularMomentum = Vec3{};
     }
 }
 
 void World::step(Real dt) {
     const int n = static_cast<int>(rbs.size());
 
+    // Sleeping may have been switched off while bodies were asleep.
+    if (!sleepingEnabled)
+        for (int i = 0; i < n; ++i) if (!awake[i]) wake(i);
+
     // 1. Gravity → velocities (awake dynamic bodies only).
     for (int i = 0; i < n; ++i)
-        if (!rbs[i].isStatic() && awake[i]) rbs[i].linearVelocity += gravity * dt;
+        if (isActive(i)) rbs[i].linearVelocity += gravity * dt;
 
-    // Jointed bodies never sleep — a joint keeps its bodies live — and jointed
-    // pairs are exempted from collision (recorded here for generateContacts).
+    // Jointed pairs are exempt from collision (looked up in findContacts).
     jointedPairs_.clear();
-    for (auto& j : joints) {
-        if (j->bodyA >= 0 && !rbs[j->bodyA].isStatic()) awake[j->bodyA] = 1;
-        if (j->bodyB >= 0 && !rbs[j->bodyB].isStatic()) awake[j->bodyB] = 1;
+    for (const auto& j : joints)
         if (j->bodyA >= 0 && j->bodyB >= 0) jointedPairs_.insert(pairKey(j->bodyA, j->bodyB));
-    }
 
-    // 2–3. Find contacts.
-    generateContacts();
+    // 2–3. Find contacts, then work out who is awake and what needs solving.
+    findContacts();
+    buildIslands();
+    wakeDisturbed(dt);
+    buildConstraints();
+
+    // A joint is live if either of its bodies is. (Both ends are always in the same
+    // island, so a sleeping ragdoll sleeps whole.)
+    std::vector<Joint*> liveJoints;
+    for (const auto& j : joints)
+        if (isActive(j->bodyA) || isActive(j->bodyB)) liveJoints.push_back(j.get());
 
     // 4. Warm start, prepare, then iterate the impulse solve — contacts AND
     //    joints share the same loop (joints are just constraints we never clamp).
     seedFromCache();
     prepareContacts(constraints_, rbs, solver, dt);
-    for (auto& j : joints) j->prepare(rbs, dt);
+    for (Joint* j : liveJoints) j->prepare(rbs, dt);
     if (solver.warmStart) {
         warmStartContacts(constraints_, rbs);
-        for (auto& j : joints) j->warmStart(rbs);
+        for (Joint* j : liveJoints) j->warmStart(rbs);
     }
     for (int it = 0; it < solver.iterations; ++it) {
-        for (auto& j : joints) j->solve(rbs);
+        for (Joint* j : liveJoints) j->solve(rbs);
         solveVelocities(constraints_, rbs);
     }
 
     // 5. Integrate positions with the freshly solved velocities.
     for (int i = 0; i < n; ++i)
-        if (!rbs[i].isStatic() && awake[i]) rbs[i].integratePosition(dt);
+        if (isActive(i)) rbs[i].integratePosition(dt);
 
     // 6. Cache impulses for next frame's warm start, then update sleeping.
     updateCache();

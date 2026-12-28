@@ -141,3 +141,81 @@ TEST_CASE("Tumbling onto a ledge never creates energy") {
     }
     CHECK(gained == 0);
 }
+
+// Two unit cubes, one resting on the other, settled and asleep.
+struct SleepingPair { World w; int lower, upper; };
+static SleepingPair sleepingPair(Real friction) {
+    SleepingPair s{floorWorld(0.0f, friction), 0, 0};
+    Collider bc = Collider::box({0.5f, 0.5f, 0.5f}, 0.0f, friction);
+    s.lower = s.w.add(makeBody(bc, {0, 0.5f, 0}, 1.0f), bc);
+    s.upper = s.w.add(makeBody(bc, {0, 1.5f, 0}, 1.0f), bc);
+    for (int i = 0; i < 240; ++i) s.w.step(1.0f / 120.0f);
+    return s;
+}
+
+TEST_CASE("A sleeping pile costs the solver nothing") {
+    SleepingPair s = sleepingPair(0.5f);
+    REQUIRE(s.w.awakeCount() == 0);
+    s.w.step(1.0f / 120.0f);
+    CHECK(s.w.contacts().empty());          // nothing handed to the solver...
+    CHECK(s.w.awakeCount() == 0);           // ...and the floor did not wake anyone
+}
+
+TEST_CASE("A sleeping body wakes and falls when its support goes away") {
+    SUBCASE("the support is moved out from under it") {
+        SleepingPair s = sleepingPair(0.5f);
+        REQUIRE(s.w.awake[s.upper] == 0);
+        s.w.rbs[s.lower].position = {5, 0.5f, 0};
+        for (int i = 0; i < 240; ++i) s.w.step(1.0f / 120.0f);
+        CHECK(std::fabs(s.w.rbs[s.upper].position.y - 0.5f) < 0.02f);
+    }
+    SUBCASE("the support is knocked away") {
+        SleepingPair s = sleepingPair(0.05f);
+        s.w.wake(s.lower);
+        s.w.rbs[s.lower].linearVelocity = {4, 0, 0};
+        for (int i = 0; i < 360; ++i) s.w.step(1.0f / 120.0f);
+        CHECK(std::fabs(s.w.rbs[s.upper].position.y - 0.5f) < 0.02f);
+    }
+}
+
+TEST_CASE("An island sleeps and wakes as one") {
+    // A stack of four, asleep. Poking only the bottom box must wake all of them.
+    World w = floorWorld(0.0f, 0.8f);
+    Collider bc = Collider::box({0.5f, 0.5f, 0.5f}, 0.0f, 0.8f);
+    std::vector<int> ids;
+    for (int k = 0; k < 4; ++k) ids.push_back(w.add(makeBody(bc, {0, 0.5f + k, 0}, 1.0f), bc));
+    // A bystander on the same floor. Sharing a static floor must not link islands.
+    const int bystander = w.add(makeBody(bc, {8, 0.5f, 0}, 1.0f), bc);
+    for (int i = 0; i < 240; ++i) w.step(1.0f / 120.0f);
+    REQUIRE(w.awakeCount() == 0);
+
+    w.wake(ids[0]);
+    w.step(1.0f / 120.0f);
+    for (int id : ids) CHECK(w.awake[id] == 1);
+    CHECK(w.awake[bystander] == 0);
+
+    // While any member moves, nobody in the island may nod off.
+    for (int i = 0; i < 240; ++i) {
+        w.step(1.0f / 120.0f);
+        int awakeNow = 0;
+        for (int id : ids) awakeNow += w.awake[id];
+        CHECK((awakeNow == 0 || awakeNow == 4));
+    }
+    CHECK(w.awakeCount() == 0);             // and it all settles again
+}
+
+TEST_CASE("A falling body wakes the pile it lands on") {
+    SleepingPair s = sleepingPair(0.5f);
+    Collider ball = Collider::sphere(0.4f, 0.0f, 0.5f);
+    s.w.add(makeBody(ball, {0, 4.0f, 0}, 1.0f), ball);
+    bool pileWoke = false;
+    for (int i = 0; i < 240; ++i) { s.w.step(1.0f / 120.0f); pileWoke |= (s.w.awake[s.lower] == 1); }
+    CHECK(pileWoke);
+}
+
+TEST_CASE("Switching sleeping off wakes everyone") {
+    SleepingPair s = sleepingPair(0.5f);
+    s.w.sleepingEnabled = false;
+    s.w.step(1.0f / 120.0f);
+    CHECK(s.w.awakeCount() == 2);
+}
