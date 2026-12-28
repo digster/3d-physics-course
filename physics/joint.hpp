@@ -37,6 +37,10 @@ struct Joint {
     virtual void warmStart(std::vector<RigidBody>& bodies) = 0;
     virtual void solve(std::vector<RigidBody>& bodies) = 0;
 
+    // How far the joint has been pulled out of place, in metres. A healthy joint stays
+    // within a few millimetres; the demos and tests use this to catch one that doesn't.
+    virtual Real positionError(const std::vector<RigidBody>& bodies) const = 0;
+
 protected:
     // World-space inverse inertias, computed once in prepare() and reused by every
     // solve() pass (the bodies don't turn while the solver iterates).
@@ -62,6 +66,7 @@ struct DistanceJoint : Joint {
     void prepare(std::vector<RigidBody>& bodies, Real dt) override;
     void warmStart(std::vector<RigidBody>& bodies) override;
     void solve(std::vector<RigidBody>& bodies) override;
+    Real positionError(const std::vector<RigidBody>& bodies) const override;
 
 private:
     Vec3 rA{}, rB{}, worldA{}, worldB{}, n{};
@@ -78,6 +83,7 @@ struct BallSocketJoint : Joint {
     void prepare(std::vector<RigidBody>& bodies, Real dt) override;
     void warmStart(std::vector<RigidBody>& bodies) override;
     void solve(std::vector<RigidBody>& bodies) override;
+    Real positionError(const std::vector<RigidBody>& bodies) const override;
 
 private:
     Vec3 rA{}, rB{}, worldA{}, worldB{}, bias{}, accum{};
@@ -95,6 +101,7 @@ struct HingeJoint : Joint {
     void prepare(std::vector<RigidBody>& bodies, Real dt) override;
     void warmStart(std::vector<RigidBody>& bodies) override;
     void solve(std::vector<RigidBody>& bodies) override;
+    Real positionError(const std::vector<RigidBody>& bodies) const override;
 
 private:
     // Point (ball-socket) part.

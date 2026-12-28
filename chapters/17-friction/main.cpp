@@ -26,6 +26,10 @@
 #include "common/render/debug_draw.hpp"
 #include "physics/world.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 using namespace p3d;
@@ -112,6 +116,23 @@ struct FrictionDemo : App {
         std::snprintf(buf, sizeof(buf), "iterations=%d ([ ]),  warm start=%s (F)",
                       world.solver.iterations, world.solver.warmStart ? "ON" : "off");
         return {buf, "1 tower   2 pyramid   3 friction ramp (coral=slippery, teal=grippy)"};
+    }
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        for (const RigidBody& b : world.rbs) if (!isFinite(b.position)) return "a body's position is not a number";
+        const RigidBody& last = world.rbs.back();
+        if (sceneVariant() == 2) {
+            if (last.position.y < 3.7f) return "the pyramid collapsed";
+        } else if (sceneVariant() == 3) {
+            // Bodies 1..3 are slippery, middling, grippy. They start at x = -0.17.
+            if (world.rbs[1].position.x > -3) return "the slippery box should have slid away";
+            if (std::fabs(world.rbs[3].position.x - world.rbs[2].position.x) > 0.05f || world.rbs[3].position.x < -0.3f)
+                return "the grippy boxes should have held still";
+        } else if (last.position.y < 6.4f) {
+            return "the tower collapsed";
+        }
+        return {};
     }
 };
 

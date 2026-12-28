@@ -17,6 +17,21 @@ static Real scalarEffMass(Real imA, Real imB, const Mat3& invIA, const Mat3& inv
     return (k > 0) ? Real(1) / k : Real(0);   // k == 0 only if neither body can move
 }
 
+// The gap between two anchors that are meant to coincide.
+static Real anchorGap(const std::vector<RigidBody>& bodies, const Joint& j,
+                      const Vec3& localA, const Vec3& localB) {
+    return distance(bodies[j.bodyA].worldPoint(localA), bodies[j.bodyB].worldPoint(localB));
+}
+Real DistanceJoint::positionError(const std::vector<RigidBody>& bodies) const {
+    return std::fabs(anchorGap(bodies, *this, localA, localB) - restLength);
+}
+Real BallSocketJoint::positionError(const std::vector<RigidBody>& bodies) const {
+    return anchorGap(bodies, *this, localA, localB);
+}
+Real HingeJoint::positionError(const std::vector<RigidBody>& bodies) const {
+    return anchorGap(bodies, *this, localA, localB);
+}
+
 // ---------------------------------------------------------------------------
 //  Distance joint (a rigid rod).
 // ---------------------------------------------------------------------------

@@ -148,6 +148,15 @@ Hard-won, project-specific gotchas. Read before you trip over the same wire.
   or the cube pancakes and won't hold its shape. Same lesson as cloth's shear links,
   one dimension up.
 
+- **A contact's `penetration` is stale the moment you move the bodies.** Ch 13 applied
+  the same contact list four times per step, separating the balls 4× too far, so they
+  floated apart. Detect again before each pass, and push a multi-point manifold apart
+  once (by its deepest point), not once per point.
+
+- **Separating bodies is not enough; cancel their approach speed too.** Ch 14's
+  resting boxes kept accelerating "through" their support until one step carried them
+  deep inside and SAT ejected them sideways.
+
 ## Rendering (software pipeline)
 
 - **Winding drives everything.** Mesh triangles are wound counter-clockwise as

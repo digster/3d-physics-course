@@ -26,6 +26,9 @@
 #include "common/render/debug_draw.hpp"
 #include "physics/softbody.hpp"
 
+#include <algorithm>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace p3d;
@@ -110,6 +113,21 @@ struct XpbdDemo : App {
     std::vector<std::string> hudLines() const override {
         return {"1 jello drop   2 stiff -> soft row   3 hanging jello   (W = lattice)",
                 "compliance = inverse stiffness: 0 is rigid, higher is squishier"};
+    }
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        for (const SoftBody& sb : bodies)
+            for (const Particle& p : sb.particles) {
+                if (!isFinite(p.position)) return "the jello blew up";
+                if (p.position.y < groundY - 0.01f) return "the jello sank through the floor";
+            }
+        if (sceneVariant() == 1) {
+            Real low = 1e9f, high = -1e9f;
+            for (const Particle& p : bodies[0].particles) { low = std::min(low, p.position.y); high = std::max(high, p.position.y); }
+            if (high - low < 1.6f * 0.8f) return "the cube never sprang back";
+        }
+        return {};
     }
 };
 

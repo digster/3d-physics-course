@@ -8,6 +8,9 @@
 #include <doctest/doctest.h>
 #include "common/math/math.hpp"
 
+#include <cmath>
+#include <limits>
+
 using namespace p3d;
 
 // Small helpers for approximate comparison of vectors/quaternions.
@@ -120,4 +123,20 @@ TEST_CASE("Mat4 inverse handles very small scales") {
     const Mat4 M = translation(Vec3{1, 2, 3}) * scaling(Vec3(0.001f));   // metres → millimetres
     const Vec3 p{4, -5, 6};
     CHECK(close(transformPoint(inverse(M), transformPoint(M, p)), p, 1e-2f));
+}
+
+TEST_CASE("Vectors can be indexed, even at compile time") {
+    constexpr Vec3 v{1, 2, 3};
+    static_assert(v[0] == 1 && v[1] == 2 && v[2] == 3);
+    constexpr Vec4 q{1, 2, 3, 4};
+    static_assert(q[3] == 4);
+    Vec3 w;
+    for (int i = 0; i < 3; ++i) w[i] = Real(i + 1);
+    CHECK(close(w, v));
+}
+
+TEST_CASE("isFinite spots NaN and infinity") {
+    CHECK(isFinite(Vec3{1, -2, 3}));
+    CHECK_FALSE(isFinite(Vec3{1, std::nanf(""), 3}));
+    CHECK_FALSE(isFinite(Vec3{1, 2, std::numeric_limits<Real>::infinity()}));
 }

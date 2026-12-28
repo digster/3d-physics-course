@@ -21,6 +21,11 @@
 #include "common/app.hpp"
 #include "common/render/debug_draw.hpp"
 
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
 using namespace p3d;
 
 struct CameraDemo : App {

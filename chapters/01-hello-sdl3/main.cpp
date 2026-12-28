@@ -22,6 +22,7 @@
 #include <SDL3/SDL.h>
 #include <cmath>
 #include <cstring>
+#include <numbers>   // std::numbers::pi (C++20)
 #include <vector>
 
 // --- A filled circle via SDL_RenderGeometry --------------------------------
@@ -37,7 +38,7 @@ static void fillCircle(SDL_Renderer* r, float cx, float cy, float radius,
     // Centre vertex (index 0), then one vertex per step around the rim.
     verts.push_back({SDL_FPoint{cx, cy}, color, SDL_FPoint{0, 0}});
     for (int i = 0; i <= kSegments; ++i) {
-        const float a = (float(i) / kSegments) * 2.0f * float(M_PI);
+        const float a = (float(i) / kSegments) * 2.0f * std::numbers::pi_v<float>;
         verts.push_back({SDL_FPoint{cx + std::cos(a) * radius, cy + std::sin(a) * radius},
                          color, SDL_FPoint{0, 0}});
     }
@@ -54,6 +55,13 @@ static void fillCircle(SDL_Renderer* r, float cx, float cy, float radius,
 int main(int argc, char** argv) {
     const bool selftest = (argc > 1 && std::strcmp(argv[1], "--selftest") == 0);
 
+    // The self-test has to run on machines with no screen, so ask SDL for a video driver
+    // that draws into memory. (Skip this on a first read: it's for automated testing.)
+    if (selftest) {
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen,dummy");
+        SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
+    }
+
     // --- 1. Initialise SDL and create a window + renderer ------------------
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
@@ -67,7 +75,7 @@ int main(int argc, char** argv) {
         SDL_Log("CreateWindowAndRenderer failed: %s", SDL_GetError());
         return 1;
     }
-    SDL_SetRenderVSync(renderer, 1);
+    if (!selftest) SDL_SetRenderVSync(renderer, 1);   // draw in step with the screen
 
     // --- 2. The world: a ball with a position and a velocity ---------------
     // Units here are pixels and seconds. Gravity pulls down (+y is down in
@@ -83,6 +91,7 @@ int main(int argc, char** argv) {
     Uint64 prev = SDL_GetPerformanceCounter();
     const double freq = double(SDL_GetPerformanceFrequency());
     int frameCount = 0;
+    int exitCode = 0;
 
     while (running) {
         // 3a. Handle input / window events.
@@ -126,20 +135,23 @@ int main(int argc, char** argv) {
         SDL_RenderDebugText(renderer, 6, 6, "Ch1: Hello SDL3   Space relaunch   Esc quit");
         SDL_SetRenderScale(renderer, 1.0f, 1.0f);
 
-        SDL_RenderPresent(renderer);
-
-        // In self-test mode, run a fixed number of frames then save a snapshot.
+        // In self-test mode, stop after a fixed number of frames and save a snapshot.
+        // This must come before SDL_RenderPresent: presenting gives the frame away.
         if (selftest && ++frameCount >= 60) {
             SDL_Surface* shot = SDL_RenderReadPixels(renderer, nullptr);
-            if (shot) { SDL_SaveBMP(shot, "selftest.bmp"); SDL_DestroySurface(shot); }
-            SDL_Log("self-test: ch01 ran %d frames", frameCount);
+            const bool saved = shot && SDL_SaveBMP(shot, "selftest.bmp");
+            SDL_DestroySurface(shot);
+            if (!saved) { SDL_Log("self-test FAILED: %s", SDL_GetError()); exitCode = 1; }
+            else SDL_Log("self-test: ch01 ran %d frames", frameCount);
             running = false;
         }
+
+        SDL_RenderPresent(renderer);
     }
 
     // --- 4. Clean up -------------------------------------------------------
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();
-    return 0;
+    return exitCode;
 }

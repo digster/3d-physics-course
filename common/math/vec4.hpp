@@ -36,8 +36,8 @@ struct Vec4 {
     // classic bug of translating a direction vector.
     constexpr Vec4(const Vec3& v, Real w_) : x(v.x), y(v.y), z(v.z), w(w_) {}
 
-    constexpr Real&       operator[](int i)       { return (&x)[i]; }
-    constexpr const Real& operator[](int i) const { return (&x)[i]; }
+    constexpr Real&       operator[](int i)       { return i == 0 ? x : (i == 1 ? y : (i == 2 ? z : w)); }
+    constexpr const Real& operator[](int i) const { return i == 0 ? x : (i == 1 ? y : (i == 2 ? z : w)); }
 
     // Drop back to 3D by discarding w (used once we no longer need it).
     constexpr Vec3 xyz() const { return {x, y, z}; }

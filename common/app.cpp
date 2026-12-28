@@ -4,8 +4,10 @@
 #include "app.hpp"
 
 #include "render/debug_draw.hpp"
-#include <cstring>   // std::strcmp
+#include <algorithm> // std::max
 #include <cstdio>
+#include <cstdlib>   // std::atoi
+#include <cstring>   // std::strcmp
 
 namespace p3d {
 
@@ -18,19 +20,27 @@ App::~App() { shutdownSDL(); }
 // ---------------------------------------------------------------------------
 //  SDL setup / teardown
 // ---------------------------------------------------------------------------
-bool App::initSDL(bool hidden) {
+bool App::initSDL(bool headless) {
+    // A self-test must run anywhere, including on a build server with no screen. SDL's
+    // "offscreen" and "dummy" video drivers draw into memory, and the software renderer
+    // needs no GPU. (If you set the SDL_VIDEO_DRIVER or SDL_RENDER_DRIVER environment
+    // variables yourself, SDL lets those win over these hints.)
+    if (headless) {
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen,dummy");
+        SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
+    }
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return false;
     }
-    const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | (hidden ? SDL_WINDOW_HIDDEN : 0);
+    const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | (headless ? SDL_WINDOW_HIDDEN : 0);
     if (!SDL_CreateWindowAndRenderer(cfg_.title.c_str(), cfg_.width, cfg_.height,
                                      flags, &window_, &renderer_)) {
         SDL_Log("SDL_CreateWindowAndRenderer failed: %s", SDL_GetError());
         return false;
     }
-    // VSync keeps the visible window from tearing; harmless for the self-test.
-    SDL_SetRenderVSync(renderer_, 1);
+    // VSync keeps the visible window from tearing. The self-test has nothing to wait for.
+    if (!headless) SDL_SetRenderVSync(renderer_, 1);
     // Alpha blending lets debug lines and the HUD panel composite nicely.
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
 
@@ -65,7 +75,7 @@ void App::processEvents() {
             switch (e.key.key) {
             case SDLK_ESCAPE: running_ = false; break;
             case SDLK_SPACE:  paused_ = !paused_; break;
-            case SDLK_PERIOD: stepOnce_ = true; break;          // single-step
+            case SDLK_PERIOD: stepOnce_ = paused_; break;       // single-step (paused only)
             case SDLK_R:      simTime_ = 0; onReset(); break;    // reset scene
             case SDLK_W:      r3d_->setWireframe(!r3d_->wireframe()); break;
             case SDLK_H:      showHud_ = !showHud_; break;
@@ -141,26 +151,46 @@ void App::drawHud() {
 // ---------------------------------------------------------------------------
 //  The main loop — fixed timestep with an accumulator (see ARCHITECTURE.md)
 // ---------------------------------------------------------------------------
+void App::drawFrame(Real alpha) {
+    int pw = cfg_.width, ph = cfg_.height;
+    SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph);
+    SDL_SetRenderDrawColor(renderer_,
+        static_cast<Uint8>(backgroundColor.r * 255),
+        static_cast<Uint8>(backgroundColor.g * 255),
+        static_cast<Uint8>(backgroundColor.b * 255), 255);
+    SDL_RenderClear(renderer_);
+
+    const Real aspect = static_cast<Real>(pw) / static_cast<Real>(ph == 0 ? 1 : ph);
+    r3d_->begin(camera.viewMatrix(), camera.projectionMatrix(aspect), pw, ph);
+    render(*r3d_, alpha);
+    r3d_->end();
+
+    drawHud();
+}
+
 int App::run(int argc, char** argv) {
     // --- Parse arguments --------------------------------------------------
     bool selftest = false;
-    int  selftestFrames = 40;
+    int  selftestTicks = 600;    // 5 simulated seconds: long enough to settle, or to fall
     std::string shotPath;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--selftest") == 0) selftest = true;
-        else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) selftestFrames = std::atoi(argv[++i]);
+        else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) selftestTicks = std::max(1, std::atoi(argv[++i]));
         else if (std::strcmp(argv[i], "--shot") == 0 && i + 1 < argc) shotPath = argv[++i];
-        else if (std::strcmp(argv[i], "--scene") == 0 && i + 1 < argc) sceneVariant_ = std::atoi(argv[++i]);
+        else if (std::strcmp(argv[i], "--scene") == 0 && i + 1 < argc) sceneVariant_ = static_cast<int>(clamp(static_cast<Real>(std::atoi(argv[++i])), 1, 9));
+        else {
+            std::printf("usage: %s [--scene 1..9] [--selftest [--frames N] [--shot FILE.bmp]]\n", argv[0]);
+            return 2;
+        }
     }
 
-    if (!initSDL(/*hidden=*/selftest)) return 1;
+    if (!initSDL(/*headless=*/selftest)) return 1;
     onStart();
     onReset();   // build the initial scene (honours --scene)
 
     if (selftest) {
         if (shotPath.empty()) shotPath = "selftest.bmp";
-        int code = runSelfTest(selftestFrames, shotPath);
-        return code;
+        return runSelfTest(selftestTicks, shotPath);
     }
 
     // --- Interactive loop --------------------------------------------------
@@ -197,67 +227,50 @@ int App::run(int argc, char** argv) {
         // How far we are into the next tick, for interpolated rendering.
         const Real alpha = paused_ ? Real(1) : (accumulator / dt);
 
-        // --- Draw ----------------------------------------------------------
-        int pw = cfg_.width, ph = cfg_.height;
-        SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph);
-        SDL_SetRenderDrawColor(renderer_,
-            static_cast<Uint8>(backgroundColor.r * 255),
-            static_cast<Uint8>(backgroundColor.g * 255),
-            static_cast<Uint8>(backgroundColor.b * 255), 255);
-        SDL_RenderClear(renderer_);
-
-        const Real aspect = static_cast<Real>(pw) / static_cast<Real>(ph == 0 ? 1 : ph);
-        r3d_->begin(camera.viewMatrix(), camera.projectionMatrix(aspect), pw, ph);
-        render(*r3d_, alpha);
-        r3d_->end();
-
-        drawHud();
+        drawFrame(alpha);
         SDL_RenderPresent(renderer_);
     }
     return 0;
 }
 
 // ---------------------------------------------------------------------------
-//  Headless self-test: step & render a few frames, save a BMP, exit 0.
-//  Used for CI smoke tests and for visually verifying a chapter without
-//  standing in front of the window.
+//  Headless self-test: simulate a few seconds, check the physics, save a picture.
+//  CTest runs this for every scene of every chapter (see chapters/CMakeLists.txt).
 // ---------------------------------------------------------------------------
-int App::runSelfTest(int frames, const std::string& outPath) {
-    const Real dt = cfg_.fixedDt;
-    int pw = cfg_.width, ph = cfg_.height;
-
-    for (int i = 0; i < frames; ++i) {
-        fixedUpdate(dt);
-        simTime_ += dt;
-
-        SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph);
-        SDL_SetRenderDrawColor(renderer_,
-            static_cast<Uint8>(backgroundColor.r * 255),
-            static_cast<Uint8>(backgroundColor.g * 255),
-            static_cast<Uint8>(backgroundColor.b * 255), 255);
-        SDL_RenderClear(renderer_);
-
-        const Real aspect = static_cast<Real>(pw) / static_cast<Real>(ph == 0 ? 1 : ph);
-        r3d_->begin(camera.viewMatrix(), camera.projectionMatrix(aspect), pw, ph);
-        render(*r3d_, Real(1));
-        r3d_->end();
-        drawHud();
-        SDL_RenderPresent(renderer_);
+int App::runSelfTest(int ticks, const std::string& outPath) {
+    // Drawing is only here to exercise the renderer, so do it twice a simulated second.
+    // The physics runs every tick, exactly as it would on screen.
+    constexpr int kDrawEvery = 60;
+    for (int i = 0; i < ticks; ++i) {
+        fixedUpdate(cfg_.fixedDt);
+        simTime_ += cfg_.fixedDt;
+        if (i % kDrawEvery == 0) { drawFrame(Real(1)); SDL_RenderPresent(renderer_); }
     }
 
-    // Grab the final frame and write it out.
+    // The final picture. Read the pixels BEFORE presenting: presenting hands the frame
+    // to the screen, and SDL makes no promise about what is left behind.
+    drawFrame(Real(1));
     SDL_Surface* shot = SDL_RenderReadPixels(renderer_, nullptr);
+    SDL_RenderPresent(renderer_);
     if (!shot) {
         SDL_Log("self-test: RenderReadPixels failed: %s", SDL_GetError());
         return 1;
     }
-    const bool ok = SDL_SaveBMP(shot, outPath.c_str());
+    const int w = shot->w, h = shot->h;
+    const bool saved = SDL_SaveBMP(shot, outPath.c_str());
     SDL_DestroySurface(shot);
-    if (!ok) {
+    if (!saved) {
         SDL_Log("self-test: SaveBMP failed: %s", SDL_GetError());
         return 1;
     }
-    SDL_Log("self-test: wrote %s (%dx%d, %d frames)", outPath.c_str(), pw, ph, frames);
+
+    const std::string problem = selfCheck();
+    if (!problem.empty()) {
+        SDL_Log("self-test FAILED: scene %d after %d ticks: %s", sceneVariant_, ticks, problem.c_str());
+        return 1;
+    }
+    SDL_Log("self-test: scene %d ok after %d ticks, wrote %s (%dx%d)", sceneVariant_, ticks,
+            outPath.c_str(), w, h);
     return 0;
 }
 

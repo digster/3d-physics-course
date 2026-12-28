@@ -22,6 +22,8 @@
 #include "common/render/debug_draw.hpp"
 #include "physics/world.hpp"
 
+#include <cmath>
+#include <string>
 #include <vector>
 
 using namespace p3d;
@@ -120,6 +122,18 @@ struct ImpulsesDemo : App {
     std::vector<std::string> hudLines() const override {
         return {"1 restitution row (0 / 0.3 / 0.6 / 0.9)   2 bouncy bin   3 boxes",
                 "restitution = bounciness: fraction of speed returned on impact"};
+    }
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        for (const RigidBody& b : world.rbs) {
+            if (!isFinite(b.position)) return "a body's position is not a number";
+            if (b.isStatic()) continue;
+            if (b.position.y < 0) return "a body fell through the floor";
+            if (sceneVariant() == 2 && (std::fabs(b.position.x) > 6 || std::fabs(b.position.z) > 6))
+                return "a ball escaped the bin";
+        }
+        return {};
     }
 };
 

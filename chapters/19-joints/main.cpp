@@ -27,6 +27,7 @@
 #include "physics/world.hpp"
 
 #include <memory>
+#include <string>
 #include <vector>
 
 using namespace p3d;
@@ -130,6 +131,14 @@ struct JointsDemo : App {
     std::vector<std::string> hudLines() const override {
         return {"1 hanging chain   2 hinged trapdoor + box   3 ragdoll",
                 "joints = two-sided constraints (they push AND pull)"};
+    }
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        for (const RigidBody& b : world.rbs) if (!isFinite(b.position)) return "a body's position is not a number";
+        for (const auto& j : world.joints)
+            if (!(j->positionError(world.rbs) < 0.05f)) return "a joint came apart";
+        return {};
     }
 };
 

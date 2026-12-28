@@ -22,7 +22,10 @@
 #include "common/render/debug_draw.hpp"
 #include "physics/world.hpp"
 
+#include <cmath>
+#include <cstdio>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace p3d;
@@ -72,8 +75,7 @@ struct RestingDemo : App {
     bool dropBody() {
         std::uniform_real_distribution<Real> px(-2.2f, 2.2f);
         std::uniform_real_distribution<Real> pick(0, 1);
-        const Real x = px(rng), z = px(rng);      // (separate lines: argument order is unspecified)
-        const Vec3 pos{x, 5.0f, z};
+        const Vec3 pos{px(rng), 5.0f, px(rng)};
         if (!spotIsClear(pos)) return false;
         if (pick(rng) < 0.5f) {
             Collider c = Collider::box({0.42f, 0.42f, 0.42f}, 0.1f, 0.6f);
@@ -146,6 +148,19 @@ struct RestingDemo : App {
 
     void onKey(SDL_Keycode key) override {
         if (key == SDLK_S) world.sleepingEnabled = !world.sleepingEnabled;
+    }
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        for (const RigidBody& b : world.rbs) {
+            if (!isFinite(b.position)) return "a body's position is not a number";
+            if (b.position.y < -1 || std::fabs(b.position.x) > 3.1f || std::fabs(b.position.z) > 3.1f)
+                return "a body was thrown out of the bin";
+        }
+        if (sceneVariant() == 1 && simTime() > 14 && world.awakeCount() > 0) return "the pile never fell asleep";
+        if (sceneVariant() == 2 && simTime() > 14 && spawned <= 14) return "the pile never slept, so nothing was dropped on it";
+        if (sceneVariant() == 3 && world.awakeCount() != spawned) return "a body fell asleep with sleeping off";
+        return {};
     }
 };
 

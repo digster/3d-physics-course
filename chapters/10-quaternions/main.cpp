@@ -21,6 +21,10 @@
 #include "common/app.hpp"
 #include "common/render/debug_draw.hpp"
 
+#include <cmath>
+#include <string>
+#include <vector>
+
 using namespace p3d;
 
 struct QuaternionsDemo : App {
@@ -47,11 +51,13 @@ struct QuaternionsDemo : App {
     void fixedUpdate(Real dt) override { t += dt; }
 
     // Draw the ship, oriented by `rot` (a rotation matrix), centred at the origin.
-    void drawShip(Renderer3D& r, const Mat4& rot) {
-        r.drawMesh(fuselage, rot,                                     palette::teal);
-        r.drawMesh(wings,    rot * translation({0, 0, -0.05f}),       palette::amber);
-        r.drawMesh(tail,     rot * translation({0, 0.2f, -0.5f}),     palette::coral);
-        r.drawMesh(nose,     rot * translation({0, 0, 0.66f}),        palette::white);   // marks the nose
+    // `opacity` below 1 makes it a see-through ghost.
+    void drawShip(Renderer3D& r, const Mat4& rot, Real opacity = 1) {
+        auto tint = [&](Color c) { c.a = opacity; return c; };
+        r.drawMesh(fuselage, rot,                                     tint(palette::teal));
+        r.drawMesh(wings,    rot * translation({0, 0, -0.05f}),       tint(palette::amber));
+        r.drawMesh(tail,     rot * translation({0, 0.2f, -0.5f}),     tint(palette::coral));
+        r.drawMesh(nose,     rot * translation({0, 0, 0.66f}),        tint(palette::white));   // marks the nose
     }
 
     void render(Renderer3D& r, Real) override {
@@ -72,7 +78,8 @@ struct QuaternionsDemo : App {
             const Quat q = slerp(qA, qB, s);
             drawShip(r, toMat4(q));
             // Faint ghosts of the two endpoints we're blending between.
-            r.setAmbient(0.6f);
+            drawShip(r, toMat4(qA), 0.25f);
+            drawShip(r, toMat4(qB), 0.25f);
         } else {
             // --- Euler angles & gimbal lock ---------------------------------
             const Real yaw   = t * 0.6f;

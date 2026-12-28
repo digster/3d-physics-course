@@ -19,6 +19,8 @@
 #include "physics/particle.hpp"
 #include "physics/forces.hpp"
 
+#include <cmath>
+#include <string>
 #include <vector>
 
 using namespace p3d;
@@ -151,6 +153,15 @@ struct SpringsDemo : App {
                     "grey dot = target; watch who overshoots it"};
         return {"1 spring pendulum   2 damping race   3 spring chain",
                 "Hooke's law: F = -k * stretch"};
+    }
+
+    // Run by --selftest (see App::selfCheck): is the physics still doing its job?
+    std::string selfCheck() const override {
+        for (const Particle& p : particles)
+            if (!isFinite(p.position) || length(p.position) > 20) return "a spring blew up";
+        if (sceneVariant() == 2 && std::fabs(particles[1].position.y - 2.0f) > 0.01f)
+            return "the critically damped mass did not settle on its target";
+        return {};
     }
 };
 
