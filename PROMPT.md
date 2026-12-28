@@ -109,3 +109,12 @@ extended `docs/js/docs.js` with an appendix manifest + directory-aware nav + a
 sidebar "Appendices" section, and added an Appendices card row to the landing
 page. Verified in the browser. This is the final piece — the course and its
 supporting material are complete.
+
+## 2026-12-28 — Improvement analysis
+
+> Do an in-depth analysis for any improvement.
+
+Analysis only — no engine, chapter, or docs code was changed. Probed the engine
+with throwaway programs, ran the demos for 5–10 simulated seconds, and prototyped
+the main fixes outside the repo. Findings, measurements, and the suggested order of
+work are in `memory/2026-12-28.md`.
