@@ -146,6 +146,9 @@ Hard-won, project-specific gotchas. Read before you trip over the same wire.
   seen from outside (`common/render/mesh.cpp`). Both the flat-shading normal
   (`cross(w1-w0, w2-w0)` points outward) and the view-space backface test depend
   on it. If a new primitive renders "inside-out" or unlit, check its winding first.
+  An inside-out **convex** shape is easy to miss: its silhouette is right and only
+  the shading is wrong (lit from below). Every ball in the course shipped that way.
+  `tests/test_render.cpp` now checks each generator; add new ones there.
 
 - **Backface cull test is view-space, not screen-space.** We cull when
   `dot(viewNormal, centroid) >= 0`. Doing it in view space (before the y-flip of

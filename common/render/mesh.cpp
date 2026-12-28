@@ -74,7 +74,11 @@ Mesh sphere(Real radius, int rings, int sectors) {
             const Vec3 d = point(r,     s + 1);
             // Degenerate triangles at the poles (a == d or b == c) are harmless
             // — they contribute zero area and the renderer skips them.
-            addQuad(m, a, b, c, d);
+            //
+            // Order: theta grows from +x toward +z, which from OUTSIDE the ball runs
+            // right to left. So counter-clockwise is top-right, top-left,
+            // bottom-left, bottom-right.
+            addQuad(m, a, d, c, b);
         }
     }
     return m;
@@ -116,9 +120,11 @@ Mesh cylinder(Real radius, Real height, int sectors) {
         const Vec3 topA    = rim(s,      hy), topB    = rim(s + 1,  hy);
         // Side wall (one quad per sector).
         addQuad(m, bottomA, topA, topB, bottomB);
-        // Top and bottom caps, as fans to the centre point.
-        addTri(m, {0,  hy, 0}, topA,    topB);
-        addTri(m, {0, -hy, 0}, bottomB, bottomA);
+        // Top and bottom caps, as fans to the centre point. Seen from above, growing
+        // theta runs CLOCKWISE (z points down the page), so the top cap lists its rim
+        // points in reverse; seen from below it is the other way round.
+        addTri(m, {0,  hy, 0}, topB,    topA);
+        addTri(m, {0, -hy, 0}, bottomA, bottomB);
     }
     return m;
 }
