@@ -262,7 +262,7 @@ The finale, closing the loop back to Part II's position-based constraints.
 
 | File | Responsibility | Introduced in |
 |------|----------------|---------------|
-| `physics/softbody.hpp/.cpp` | `SoftBody`: a particle lattice + compliant distance springs; XPBD substepped `step()`; a cube builder (structural + shear + volume constraints); floor collision + friction; a surface mesh rebuilt each frame | Ch 20 |
+| `physics/softbody.hpp/.cpp` | `SoftBody`: a particle lattice + compliant distance springs; XPBD substepped `step()`; a cube builder (structural + shear + volume constraints); floor collision with substep-independent Coulomb friction; the outer skin as particle indices (`surface`), which the chapter turns into a drawable `Mesh` | Ch 20 |
 
 **Design notes.**
 - **XPBD** extends the Jakobsen constraint of Chapter 8 with a *compliance* α
@@ -273,7 +273,11 @@ The finale, closing the loop back to Part II's position-based constraints.
   `step()` runs ~12 substeps per frame.
 - A solid cube needs structural (edges) + shear (face diagonals) + **volume** (body
   diagonals) constraints, or it collapses flat. Reuses `Particle` (pos/prevPos/invMass)
-  from Part II and the `Mesh` struct for double-sided surface rendering.
+  from Part II. Drawing is the chapter's job: `physics/` includes nothing from
+  `common/render/`.
+- **Floor friction is capped at `μ · depth`** (the Coulomb cone in position form).
+  Removing a fixed fraction of the slide per substep, as this once did, brakes harder
+  the more substeps you take and breaks XPBD's main promise.
 
 ## The whole engine
 

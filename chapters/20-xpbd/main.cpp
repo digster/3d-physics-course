@@ -32,6 +32,7 @@ using namespace p3d;
 
 struct XpbdDemo : App {
     std::vector<SoftBody> bodies;
+    std::vector<Mesh>     skins;     // one drawable surface per body, see addBody()
     std::vector<Color>    colors;
     Real groundY = 0;
 
@@ -50,8 +51,20 @@ struct XpbdDemo : App {
         return {lerp(0.32f, 0.94f, t), lerp(0.82f, 0.42f, t), lerp(0.45f, 0.4f, t), 1};
     }
 
+    // The engine knows nothing about drawing, so the demo pairs each body with a Mesh.
+    // The triangles never change (they index particles); only positions move, and
+    // render() copies those across each frame, just as Chapter 9 did for the flag.
+    void addBody(SoftBody sb, const Color& color) {
+        Mesh skin;
+        skin.indices = sb.surface;
+        skin.positions.resize(sb.particles.size());
+        skins.push_back(std::move(skin));
+        bodies.push_back(std::move(sb));
+        colors.push_back(color);
+    }
+
     void onReset() override {
-        bodies.clear(); colors.clear();
+        bodies.clear(); skins.clear(); colors.clear();
         const int v = sceneVariant();
 
         if (v == 2) {
@@ -60,8 +73,7 @@ struct XpbdDemo : App {
             for (int i = 0; i < 4; ++i) {
                 SoftBody sb;
                 sb.buildCube({Real(i - 1.5f) * 2.6f, 3.0f, 0}, 1.4f, 4, comps[i], 3.0f);
-                bodies.push_back(std::move(sb));
-                colors.push_back(jelloColor(comps[i]));
+                addBody(std::move(sb), jelloColor(comps[i]));
             }
             groundY = 0;
         } else if (v == 3) {
@@ -71,14 +83,12 @@ struct XpbdDemo : App {
             for (int i = 0; i < sb.nx; ++i)
                 for (int k = 0; k < sb.nz; ++k)
                     sb.pin(sb.index(i, sb.ny - 1, k));   // pin the top layer (max j)
-            bodies.push_back(std::move(sb));
-            colors.push_back(jelloColor(0.03f));
+            addBody(std::move(sb), jelloColor(0.03f));
             groundY = -100;                              // no floor to hit
         } else {
             SoftBody sb;
             sb.buildCube({0, 3.0f, 0}, 1.6f, 5, 0.02f, 3.0f);
-            bodies.push_back(std::move(sb));
-            colors.push_back(jelloColor(0.02f));
+            addBody(std::move(sb), jelloColor(0.02f));
             groundY = 0;
         }
     }
@@ -90,8 +100,11 @@ struct XpbdDemo : App {
 
     void render(Renderer3D& r, Real) override {
         debug::grid(r, 8, 16);
-        for (size_t i = 0; i < bodies.size(); ++i)
-            r.drawMesh(bodies[i].surfaceMesh, Mat4::identity(), colors[i], /*doubleSided=*/true);
+        for (size_t i = 0; i < bodies.size(); ++i) {
+            for (size_t p = 0; p < bodies[i].particles.size(); ++p)
+                skins[i].positions[p] = bodies[i].particles[p].position;
+            r.drawMesh(skins[i], Mat4::identity(), colors[i], /*doubleSided=*/true);
+        }
     }
 
     std::vector<std::string> hudLines() const override {

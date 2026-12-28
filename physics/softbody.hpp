@@ -20,7 +20,6 @@
 #pragma once
 
 #include "particle.hpp"
-#include "../common/render/mesh.hpp"
 #include <vector>
 
 namespace p3d {
@@ -34,18 +33,23 @@ public:
 
     std::vector<Particle> particles;
     std::vector<Spring>   springs;
-    Mesh surfaceMesh;                 // rebuilt from particle positions each frame
+
+    // The outer skin, as triangles: three particle indices each. The physics never
+    // reads it. It is here so a demo can draw the body by pairing these indices with
+    // the current particle positions (Chapter 20 shows how), which keeps the engine
+    // itself free of any rendering code.
+    std::vector<int> surface;
+
+    // Coulomb friction coefficient against the floor (0 = ice, 1 = rubber).
+    Real friction{0.6f};
 
     // Build a solid cube lattice of n×n×n particles centred at `center`, with
     // structural / shear / volume constraints woven through it.
     void buildCube(const Vec3& center, Real size, int n, Real compliance, Real totalMass);
 
     // Advance the soft body by dt using `substeps` XPBD substeps under `gravity`,
-    // colliding with a floor plane at height `groundY` (with a little friction).
+    // colliding with a floor plane at height `groundY`.
     void step(Real dt, int substeps, const Vec3& gravity, Real groundY);
-
-    // Copy the current particle positions into surfaceMesh for drawing.
-    void updateMesh();
 
     // Pin a particle in place (invMass 0) — e.g. to hang the jello from a ceiling.
     void pin(int index) { particles[index].makeStatic(); }
