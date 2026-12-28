@@ -34,7 +34,7 @@ struct Penetration {
     bool  hit{false};
     Vec3  normal{};    // unit; points from B toward A (matches Contact)
     Real  depth{0};    // how far they overlap along `normal`
-    Vec3  point{};     // a representative contact point in world space
+    Vec3  point{};     // the middle of the overlap, in world space
 };
 
 // Full test: GJK to decide overlap, then EPA to recover normal + depth.

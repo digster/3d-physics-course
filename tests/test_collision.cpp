@@ -194,3 +194,27 @@ TEST_CASE("Broadphases cope with a huge floor and runaway bodies") {
     // gigabytes; the point of a broadphase is to be nearly free.
     CHECK(elapsed < std::chrono::milliseconds(500));
 }
+
+TEST_CASE("EPA's contact point is where the shapes actually touch") {
+    // Two boxes in random overlapping poses. The point must lie on or inside both.
+    std::mt19937 rng(21);
+    std::uniform_real_distribution<Real> u(-1, 1);
+    const Vec3 half{0.8f, 0.5f, 0.6f};
+    int hits = 0, stray = 0;
+    for (int i = 0; i < 5000; ++i) {
+        const Quat qa = normalize(Quat{u(rng), u(rng), u(rng), u(rng)});
+        const Quat qb = normalize(Quat{u(rng), u(rng), u(rng), u(rng)});
+        const Vec3 pb{1.2f * u(rng), 1.2f * u(rng), 1.2f * u(rng)};
+        const Penetration p = gjkEpa(boxVerts({0,0,0}, qa, half), boxVerts(pb, qb, half));
+        if (!p.hit) continue;
+        ++hits;
+        auto inside = [&](const Vec3& local) {
+            const Real tol = 1e-3f;
+            return std::fabs(local.x) <= half.x + tol && std::fabs(local.y) <= half.y + tol &&
+                   std::fabs(local.z) <= half.z + tol;
+        };
+        if (!inside(rotate(conjugate(qa), p.point)) || !inside(rotate(conjugate(qb), p.point - pb))) ++stray;
+    }
+    CHECK(hits > 1000);
+    CHECK(stray == 0);
+}
