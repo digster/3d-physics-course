@@ -70,10 +70,24 @@
     A resting stack barely changes frame to frame, so the impulses it needed last frame are
     almost exactly the ones it needs now. <strong>Warm starting</strong> re-applies last
     frame's accumulated impulses as the starting guess, so the iteration begins already
-    near the answer instead of from zero. The difference is dramatic: a warm-started stack
-    is rock-solid at a handful of iterations; without it, the same stack visibly sags and
-    jitters. The demo lets you toggle it (key <kbd>F</kbd>) to feel it.
+    near the answer instead of from zero. The difference is dramatic, as the table below
+    shows. The demo lets you toggle it (key <kbd>F</kbd>) to feel it.
   </div>
+  <p>We timed the demo's seven-box tower for 30 seconds at different settings. “Sag” is how far the
+  top box sinks in the first two seconds:</p>
+  <div class="table-scroll">
+  <table>
+    <tr><th>Iterations</th><th>With warm starting</th><th>Without</th></tr>
+    <tr><td>1</td><td>sags 34 mm, falls after 6 s</td><td>sags 184 mm, falls after 2 s</td></tr>
+    <tr><td>2</td><td>sags 13 mm, stands</td><td>sags 108 mm, falls after 3 s</td></tr>
+    <tr><td>4</td><td>sags 6 mm, stands</td><td>sags 53 mm, falls after 3 s</td></tr>
+    <tr><td>12</td><td>sags 1 mm, stands</td><td>sags 35 mm, falls after 11 s</td></tr>
+    <tr><td>40</td><td>stands</td><td>sags 19 mm, stands</td></tr>
+  </table>
+  </div>
+  <p>Two iterations with a head start beat twelve without one. The work isn't thrown away at the end of
+  the step: it carries over, so the solver effectively gets to iterate for as long as the tower
+  stands.</p>
 
   <p>The friction solve, clamped to the cone, looks like this (per tangent direction):</p>
   <pre><code class="cpp">const Real maxFriction = friction * normalImpulse;     // the cone's current edge
@@ -103,12 +117,17 @@ B.applyImpulse(-t * dLambda, p);</code></pre>
 
   <h2>Experiments</h2>
   <ul>
-    <li>Press <kbd>[</kbd> to drop the solver to 1–2 iterations. The tower turns to jelly.
-      Press <kbd>]</kbd> to raise it and watch the stack firm up — you're literally tuning
-      how well the constraints get satisfied.</li>
-    <li>Press <kbd>F</kbd> to turn warm starting off. Even at high iterations the stack
-      softens and sinks; turn it back on and it snaps rigid. That's a great initial guess
-      doing the solver's job for it.</li>
+    <li>Press <kbd>[</kbd> until the solver is down to one iteration, and give the tower a few
+      seconds. Then reset (<kbd>R</kbd>) and try two.</li>
+    <li>Press <kbd>F</kbd> to turn warm starting off, reset, and watch the tower sink and lean. Now
+      try to save it by raising the iterations with <kbd>]</kbd>. It can be done, but look how much
+      work it takes to replace one good first guess.</li>
+    <li>In scene <kbd>3</kbd>, the ramp is tilted 18°. A box holds as long as μ is above
+      <math><mi>tan</mi><mo>(</mo><mn>18</mn><mo>°</mo><mo>)</mo><mo>=</mo><mn>0.32</mn></math>. Change
+      the middle box's friction in the code to 0.1. (Mind the detail: two surfaces share one μ, the
+      geometric mean
+      <math><msqrt><mrow><msub><mi>μ</mi><mi>A</mi></msub><msub><mi>μ</mi><mi>B</mi></msub></mrow></msqrt></math>,
+      and the ramp's own is 0.6. So the box ends up with 0.24, and slides.)</li>
   </ul>
 
   <h2>Takeaways</h2>
@@ -117,6 +136,8 @@ B.applyImpulse(-t * dLambda, p);</code></pre>
       <math><mi>μ</mi><msub><mi>J</mi><mi>n</mi></msub></math> — the <strong>Coulomb cone</strong>; inside it grips, on it slips.</li>
     <li>Stacks need the solver to <strong>iterate</strong> (sequential impulse) so corrections propagate.</li>
     <li><strong>Warm starting</strong> re-uses last frame's impulses and is what makes stacks stable cheaply.</li>
+    <li>It can only re-use what it recognises: a stack also needs the <em>same contacts</em> from one
+      step to the next, which is what Chapter 14's face preference is for.</li>
   </ul>
 </article>
 </body>

@@ -15,7 +15,8 @@
 //  awake-count drop to zero, all at once, a few seconds after the last body lands. (One
 //  ball still rolling keeps its whole island up.)
 //    Scenes: 1 a pile settling; 2 a settled pile that a falling body re-wakes;
-//    3 sleeping OFF, so you can see the endless micro-jitter it removes.
+//    3 sleeping OFF. It looks the same, but watch "contacts solved" in the HUD: the
+//    engine goes on doing all the work of holding up a pile that isn't moving.
 //  Key S also toggles sleeping. Companion page: docs/chapters/18-resting.html
 // ===========================================================================
 #include "common/app.hpp"
@@ -142,7 +143,9 @@ struct RestingDemo : App {
         std::snprintf(buf, sizeof(buf), "awake: %d / %d dynamic bodies    sleeping=%s (S)",
                       world.awakeCount(), int(world.rbs.size()) - kStatic,
                       world.sleepingEnabled ? "ON" : "off");
-        return {buf, "amber = awake, dim blue = asleep",
+        char buf2[96];
+        std::snprintf(buf2, sizeof(buf2), "contacts solved this step: %d", int(world.contacts().size()));
+        return {buf, buf2, "amber = awake, dim blue = asleep",
                 "1 pile settles & sleeps   2 drop wakes the island   3 sleeping OFF"};
     }
 

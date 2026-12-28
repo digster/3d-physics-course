@@ -67,16 +67,57 @@
   constraint solve each. Each substep does the familiar dance — predict positions, solve the
   constraints once, then read the new velocity back from how far things actually moved:</p>
   <pre><code class="cpp">for (int s = 0; s &lt; substeps; ++s) {
-    for (auto&amp; p : particles) {                 // predict
+    for (Particle&amp; p : particles) {              // predict: move freely
         p.prevPosition = p.position;
         p.velocity += gravity * h;
         p.position += p.velocity * h;
     }
-    for (auto&amp; c : springs) { c.lambda = 0; solveXPBD(c, h); }   // solve once
-    // ...collide with the floor...
-    for (auto&amp; p : particles)                    // velocity from actual movement
-        p.velocity = (p.position - p.prevPosition) / h;
+    // ...solve every spring once (below), then collide with the floor...
+    for (Particle&amp; p : particles)                // velocity from actual movement
+        p.velocity = (p.position - p.prevPosition) * (Real(1) / h);
 }</code></pre>
+  <p>And here is the formula from above, for one spring joining particles <code>pa</code> and
+  <code>pb</code>. <code>w</code> is the sum of their inverse masses, <code>n</code> the direction
+  between them, and <code>C</code> how far the spring is from its rest length:</p>
+  <pre><code class="cpp">const Real alphaTilde = c.compliance * invH2;
+const Real dLambda = (-C - alphaTilde * c.lambda) / (w + alphaTilde);
+c.lambda += dLambda;
+const Vec3 corr = n * dLambda;
+pa.position += corr * pa.invMass;
+pb.position -= corr * pb.invMass;</code></pre>
+  <div class="callout math">
+    <span class="label">Worked example</span>
+    <p>Two 1 kg particles are 1.2 m apart and want to be 1 m apart, so <code>C = 0.2</code> and
+    <code>w = 1 + 1 = 2</code>.</p>
+    <ul>
+      <li><strong>Rigid</strong> (α = 0): <code>dλ = −0.2 / 2 = −0.1</code>. Each particle moves 0.1 m
+        toward the other. The gap is gone in one go, just as in Chapter 8.</li>
+      <li><strong>Springy</strong>: say α divided by h² comes to 8. Then
+        <code>dλ = −0.2 / (2 + 8) = −0.02</code>. Each particle moves only 2 cm. The rest of the
+        stretch stays for now, and pulls like a spring.</li>
+    </ul>
+    <p>Dividing by h² is what keeps the spring honest. Use smaller steps and each one corrects less, but
+    there are more of them, and the two effects cancel out.</p>
+  </div>
+
+  <h2>Landing: friction without impulses</h2>
+  <p>When a particle ends up below the floor we lift it out, and that needs friction too, or the jello
+  would skate. We have no impulses here, only positions. But Chapter 17's rule still works if we
+  translate it. “Friction is at most μ times the normal <em>push</em>” becomes “friction may undo at most
+  μ times the distance we just <em>lifted</em> the particle”:</p>
+  <pre><code class="cpp">const Vec3 slide{p.position.x - p.prevPosition.x, 0, p.position.z - p.prevPosition.z};
+const Real dist  = length(slide);
+const Real limit = friction * depth;
+// Inside the cone it grips (undo the whole slide); outside, it slips.
+p.position -= (dist &lt;= limit) ? slide : slide * (limit / dist);</code></pre>
+  <div class="callout warn">
+    <span class="label">A bug we shipped: friction that counted the steps</span>
+    Our first version simply cancelled 30% of the slide in every substep. It looked fine at the 12
+    substeps we happened to use. But 30% off, twelve times over, leaves almost nothing, while 30% off
+    twice leaves half. The same shove slid 39 cm at 2 substeps and 3 cm at 12, on the very page that
+    promises results that don't depend on the step size. If a number in your code is “per step”, ask what
+    happens when the step changes.
+  </div>
 
   <h2>Building a cube that keeps its shape</h2>
   <p>A grid of particles joined only along the edges would fold flat like a cardboard box.
