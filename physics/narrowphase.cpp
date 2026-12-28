@@ -80,20 +80,27 @@ bool collideSphereBox(const Vec3& c, Real r,
 
 int collideBoxPlane(const Vec3& boxPos, const Quat& boxRot, const Vec3& half,
                     const Vec3& n, Real offset, Contact out[4]) {
-    // Test all eight corners; the ones dipping below the plane are contacts.
+    // Test all eight corners; the ones dipping below the plane are contacts. We report
+    // at most four, and if a box has sunk so far that more are below, they have to be the
+    // DEEPEST four. So keep `out` sorted, deepest first, and let a deeper corner push the
+    // shallowest one off the end.
     int count = 0;
     for (int sx = -1; sx <= 1; sx += 2)
         for (int sy = -1; sy <= 1; sy += 2)
             for (int sz = -1; sz <= 1; sz += 2) {
                 const Vec3 localCorner{sx * half.x, sy * half.y, sz * half.z};
                 const Vec3 corner = boxPos + rotate(boxRot, localCorner);
-                const Real s = dot(n, corner) - offset;
-                if (s < 0 && count < 4) {   // below the plane → penetrating
-                    out[count].normal = n;          // plane (B) → box (A) is +n
-                    out[count].penetration = -s;
-                    out[count].point = corner;
-                    ++count;
-                }
+                const Real depth = offset - dot(n, corner);
+                if (depth <= 0) continue;                    // on or above the plane
+
+                int slot = count;
+                while (slot > 0 && out[slot - 1].penetration < depth) --slot;
+                if (slot == 4) continue;                     // four deeper ones already
+                if (count < 4) ++count;
+                for (int k = count - 1; k > slot; --k) out[k] = out[k - 1];
+                out[slot].normal = n;                        // plane (B) → box (A) is +n
+                out[slot].penetration = depth;
+                out[slot].point = corner;
             }
     return count;
 }

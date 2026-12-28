@@ -219,3 +219,41 @@ TEST_CASE("EPA's contact point is where the shapes actually touch") {
     CHECK(hits > 1000);
     CHECK(stray == 0);
 }
+
+TEST_CASE("Box-plane contacts: flat, on an edge, on a tip, and deeply sunk") {
+    const Vec3 half{0.5f, 0.5f, 0.5f}, up{0, 1, 0};
+    Contact c[4];
+    // Flat and 0.1 deep: the four bottom corners.
+    REQUIRE(collideBoxPlane({0, 0.4f, 0}, Quat::identity(), half, up, 0, c) == 4);
+    for (const Contact& k : c) {
+        CHECK(close(k.penetration, 0.1f));
+        CHECK(close(k.normal, up));
+        CHECK(close(k.point.y, -0.1f));
+    }
+    // Balanced on an edge (45 degrees about z), then on a tip.
+    const Quat onEdge = Quat::fromAxisAngle({0, 0, 1}, radians(45));
+    CHECK(collideBoxPlane({0, 0.6f, 0}, onEdge, half, up, 0, c) == 2);
+    const Quat onTip = Quat::fromAxisAngle({1, 0, -1}, std::acos(1 / std::sqrt(3.0f)));
+    CHECK(collideBoxPlane({0, 0.8f, 0}, onTip, half, up, 0, c) == 1);
+    // Hovering: nothing.
+    CHECK(collideBoxPlane({0, 0.6f, 0}, Quat::identity(), half, up, 0, c) == 0);
+    // Sunk so deep that all eight corners are below. We can only report four, and they
+    // must be the deepest, or the box is pushed out by its top.
+    REQUIRE(collideBoxPlane({0, -2, 0}, Quat::identity(), half, up, 0, c) == 4);
+    for (const Contact& k : c) CHECK(close(k.penetration, 2.5f));
+}
+
+TEST_CASE("A sphere whose centre is inside a box leaves by the nearest face") {
+    Contact c;
+    // Centre 0.1 from the top of a wide flat box; the sides are much farther away.
+    REQUIRE(collideSphereBox({0.3f, 0.4f, 0}, 0.25f, {0, 0, 0}, Quat::identity(), {2, 0.5f, 2}, c));
+    CHECK(close(c.normal, Vec3{0, 1, 0}));
+    CHECK(close(c.penetration, 0.35f));           // 0.1 to the face, plus the radius
+    CHECK(close(c.point, Vec3{0.3f, 0.5f, 0}));
+
+    // The same box turned on its side: the way out turns with it.
+    const Quat turned = Quat::fromAxisAngle({0, 0, 1}, radians(90));
+    REQUIRE(collideSphereBox(rotate(turned, {0.3f, 0.4f, 0}), 0.25f, {0, 0, 0}, turned, {2, 0.5f, 2}, c));
+    CHECK(close(c.normal, rotate(turned, {0, 1, 0})));
+    CHECK(close(c.penetration, 0.35f));
+}
