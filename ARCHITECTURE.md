@@ -175,7 +175,7 @@ funnel from cheap-and-approximate to exact, all producing the same `Contact`.
 | `physics/contact.hpp` | `Contact` = point + normal + penetration. **Normal points B → A** (the push-A-out direction) — one convention, fixed everywhere | Ch 13 |
 | `physics/broadphase.hpp/.cpp` | candidate-pair finding: brute O(N²), sweep-and-prune, uniform grid (all return the same set — the tests check it) | Ch 12 |
 | `physics/narrowphase.hpp/.cpp` | exact contacts for sphere-sphere / sphere-plane / sphere-box / box-plane | Ch 13 |
-| `physics/sat.hpp/.cpp` | oriented box-box via the Separating-Axis Theorem (15 axes), with a face-clipping **manifold** (up to 4 points) | Ch 14 |
+| `physics/sat.hpp/.cpp` | oriented box-box via the Separating-Axis Theorem (15 axes), with a face-clipping **manifold** (4 points for flush faces, up to 8 when askew; 1 for crossing edges) | Ch 14 |
 | `physics/gjk.hpp/.cpp` | GJK intersection + EPA penetration for **any** convex vertex set, via support functions on the Minkowski difference | Ch 15 |
 
 **Design notes.**
@@ -184,6 +184,10 @@ funnel from cheap-and-approximate to exact, all producing the same `Contact`.
 - SAT gives a multi-point manifold (needed for stable stacking in Part V); GJK/EPA
   gives one contact but works for arbitrary convex shapes. They agree on the
   penetration depth for boxes (cross-checked in `tests/test_collision.cpp`).
+- **SAT prefers face contacts.** The 15 axes are searched as three families (A's
+  faces, B's faces, edge×edge) and a later family must be *clearly* shallower to
+  win. Without that margin, rounding noise turns resting face contacts into
+  one-point edge contacts and stacks fall over.
 - **EPA is winding-sensitive**: the starting tetrahedron's faces must be
   *consistently wound* and expansion must flip only the normal *vector*, never the
   vertex order, or the polytope diverges. See `LEARNINGS.md`.
@@ -216,8 +220,7 @@ using solved velocities; the orientation update was factored into
   body pair + point proximity) is what makes stacks stable at ~10 iterations.
 - **Sleeping**: a body still for `timeToSleep` seconds is frozen and skipped;
   bodies in contact keep each other awake, so an "island" sleeps/wakes together.
-  Basic sequential impulse drifts slowly on tall stacks without sleeping — which
-  is exactly why sleeping (Ch 18) matters.
+  Stacks do not depend on it: a ten-box tower stands with sleeping off (tested).
 
 ### Part VI — Constraints & Joints (implemented)
 

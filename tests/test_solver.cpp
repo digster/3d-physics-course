@@ -8,6 +8,10 @@
 #include <doctest/doctest.h>
 #include "physics/world.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <random>
+
 using namespace p3d;
 
 // Build a world with a static floor whose top surface is at y = 0.
@@ -95,4 +99,45 @@ TEST_CASE("An isolated collision conserves linear momentum") {
     const Vec3 p1 = w.rbs[a].linearVelocity * w.rbs[a].mass() + w.rbs[b].linearVelocity * w.rbs[b].mass();
     CHECK(length(p1 - p0) < 0.05f);                     // momentum unchanged by the internal collision
     CHECK(w.rbs[b].linearVelocity.x > 0.5f);            // b was actually knocked forward
+}
+
+TEST_CASE("Tall towers stand on the solver alone, without sleeping") {
+    // This is Chapter 17's scene 1, run for 20 simulated seconds. Sleeping is OFF,
+    // so nothing can hide a stack that is slowly walking itself over.
+    for (int boxes : {5, 7, 10}) {
+        CAPTURE(boxes);
+        World w = floorWorld(0.0f, 0.7f);
+        w.solver.iterations = 12;
+        w.sleepingEnabled = false;
+        Collider bc = Collider::box({0.5f, 0.5f, 0.5f}, 0.0f, 0.7f);
+        int top = -1;
+        for (int k = 0; k < boxes; ++k) top = w.add(makeBody(bc, {0, 0.5f + k, 0}, 1.0f), bc);
+        for (int i = 0; i < 2400; ++i) w.step(1.0f / 120.0f);
+        CHECK(w.rbs[top].position.y > boxes - 0.5f - 0.1f);
+        CHECK(std::fabs(w.rbs[top].position.x) < 0.1f);
+        CHECK(std::fabs(w.rbs[top].position.z) < 0.1f);
+    }
+}
+
+TEST_CASE("Tumbling onto a ledge never creates energy") {
+    // Inelastic boxes dropped at random angles, many of them catching the slab's
+    // rim on an edge. Total energy may only go down.
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<Real> u(-1, 1);
+    int gained = 0;
+    for (int trial = 0; trial < 150; ++trial) {
+        World w;
+        w.sleepingEnabled = false;
+        Collider slab = Collider::box({3, 0.3f, 3}, 0.0f, 0.5f);
+        w.add(makeBody(slab, {0, 0, 0}, 0), slab);
+        Collider bc = Collider::box({0.5f, 0.5f, 0.5f}, 0.0f, 0.5f);
+        const int b = w.add(makeBody(bc, {3.3f * u(rng), 2, 3.3f * u(rng)}, 1.0f), bc);
+        w.rbs[b].orientation = normalize(Quat{u(rng), u(rng), u(rng), u(rng)});
+        auto energy = [&] { return w.rbs[b].kineticEnergy() + 9.81f * w.rbs[b].position.y; };
+        const Real e0 = energy();
+        Real most = e0;
+        for (int i = 0; i < 120; ++i) { w.step(1.0f / 120.0f); most = std::max(most, energy()); }
+        if (most > e0 * 1.02f) ++gained;
+    }
+    CHECK(gained == 0);
 }

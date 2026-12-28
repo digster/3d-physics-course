@@ -86,11 +86,21 @@ Hard-won, project-specific gotchas. Read before you trip over the same wire.
   correction then launches them apart violently (out of the bin, in Ch 18). Spawn
   ONE body every few frames instead so nothing starts deeply overlapped.
 
-- **Basic sequential impulse drifts on tall stacks without sleeping.** A 5+ box
-  tower with sleeping disabled slowly creeps/topples over many seconds (no block
-  solver, per-axis friction, Baumgarte drift). Real engines lean on **sleeping +
-  warm starting** to freeze settled piles — which is the whole point of Ch 18. Test
-  stacks with sleeping ON.
+- **A toppling tower was a SAT tie-break, not the solver.** (Corrects an earlier
+  entry here that blamed "basic sequential impulse" and prescribed sleeping.) For
+  boxes resting flat on each other, several edge×edge axes point almost exactly
+  along the face normal. Picking the winner with a plain `overlap < minOverlap` let
+  rounding noise choose an edge, so a 4-point manifold flickered to 1 point and
+  5+ box towers fell in ~4 s. Fix: a different axis family must win by a clear
+  margin (`clearlyShallower` in `physics/sat.cpp`). Ten boxes now stand on 12
+  warm-started iterations with sleeping OFF. **Test stacks with sleeping off**, and
+  when a stack misbehaves, print the contact count per pair before touching the
+  solver.
+
+- **Clamp edge–edge closest points to the edges.** The closest points of two
+  infinite lines run off to infinity as the lines approach parallel. Unclamped, the
+  contact point becomes an enormous lever arm and a gentle landing multiplied its
+  energy 9×. See `edgeContactPoint` in `physics/sat.cpp`.
 
 - **Jointed bodies must NOT collide with each other.** A hinge's door and frame
   colliders overlap at the pivot; if the contact solver acts on that overlap it

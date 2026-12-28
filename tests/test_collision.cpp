@@ -128,3 +128,48 @@ TEST_CASE("GJK agrees with SAT, and EPA recovers the depth") {
     REQUIRE(sn > 0);
     CHECK(close(pe.depth, m[0].penetration, 2e-2f));   // same penetration depth
 }
+
+TEST_CASE("SAT keeps a full face manifold when stacked boxes are a hair off square") {
+    // Two flush cubes whose orientations differ by rounding-sized angles. Several
+    // of the nine edge x edge axes are then almost exactly the face normal, and
+    // must not win on noise: a one-point "edge" contact here topples stacks.
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<Real> u(-1, 1);
+    int collapsed = 0;
+    for (int i = 0; i < 2000; ++i) {
+        const Quat qa = Quat::fromAxisAngle({u(rng), u(rng), u(rng)}, 1e-3f * u(rng));
+        const Quat qb = Quat::fromAxisAngle({u(rng), u(rng), u(rng)}, 1e-3f * u(rng));
+        Contact m[8];
+        const int n = collideBoxBox({0,0,0}, qa, {0.5f,0.5f,0.5f},
+                                    {0.01f * u(rng), 0.995f, 0.01f * u(rng)}, qb, {0.5f,0.5f,0.5f}, m, 8);
+        if (n < 3) ++collapsed;
+    }
+    CHECK(collapsed == 0);
+}
+
+TEST_CASE("SAT edge-edge contacts lie on both boxes") {
+    // A small box against a wide slab, in random poses. Whatever the contact, its
+    // point has to be on (or within the overlap of) both boxes, never out in the
+    // empty space between their centres.
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<Real> u(-1, 1);
+    const Vec3 slab{3, 0.3f, 3}, small{0.5f, 0.5f, 0.5f};
+    auto inside = [](const Vec3& local, const Vec3& half, Real tol) {
+        return std::fabs(local.x) <= half.x + tol && std::fabs(local.y) <= half.y + tol &&
+               std::fabs(local.z) <= half.z + tol;
+    };
+    int edgeContacts = 0, stray = 0;
+    for (int i = 0; i < 20000; ++i) {
+        const Vec3 p{3.6f * u(rng), 0.9f * u(rng), 3.6f * u(rng)};
+        const Quat q = normalize(Quat{u(rng), u(rng), u(rng), u(rng)});
+        Contact m[8];
+        const int n = collideBoxBox({0,0,0}, Quat::identity(), slab, p, q, small, m, 8);
+        if (n != 1) continue;
+        ++edgeContacts;
+        const Real tol = 0.02f + m[0].penetration;
+        if (!inside(m[0].point, slab, tol) ||
+            !inside(rotate(conjugate(q), m[0].point - p), small, tol)) ++stray;
+    }
+    CHECK(edgeContacts > 100);                  // the poses really do hit edges
+    CHECK(stray <= edgeContacts / 200);         // at most 0.5%, near-degenerate poses
+}
